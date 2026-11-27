@@ -135,6 +135,7 @@ class QtMapWindow(QWidget):
             hero_paths=hero_paths,
             animate_objectives=animate_objectives,
             blink_player=True,
+            follow_zoomed=compact,
             parent=self,
         )
         overlay_columns = 4

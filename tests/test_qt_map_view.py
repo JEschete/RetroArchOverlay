@@ -4,6 +4,8 @@ from unittest.mock import Mock
 import pytest
 from PIL import Image
 from dataclasses import replace
+from PySide6.QtGui import QResizeEvent
+from PySide6.QtWidgets import QStyle, QWidget
 
 from retroarch_overlay.core.map import map_source_point, waypoint_source_point
 
@@ -135,6 +137,14 @@ def test_nonwrapping_marker_coordinates_are_not_folded_into_another_tile() -> No
     assert waypoint_source_point(waypoint, replace(layer, wraps=True)) == (40, 24)
 
 
+def test_fractional_marker_coordinates_fan_out_within_a_tile() -> None:
+    layer = MapLayer("area", "Area", "Inside", Path("area.png"),
+                     wrap_width=4, wrap_height=4, anchor_x=8, anchor_y=8)
+    waypoint = MapWaypoint(10.5, 1.25, "Actor")
+    assert waypoint_source_point(waypoint, layer) == (176.0, 28.0)
+    assert waypoint_source_point(waypoint, replace(layer, wraps=True)) == (48.0, 28.0)
+
+
 def test_live_palette_document_refresh_preserves_zoom_and_visibility(qtbot, tmp_path: Path) -> None:
     first = _image(tmp_path / "day.png", (20, 80, 40))
     second = _image(tmp_path / "night.png", (20, 30, 70))
@@ -215,6 +225,46 @@ def test_zoom_is_discrete_bounded_and_changes_drag_mode(qtbot, tmp_path: Path) -
     assert view.dragMode() == view.DragMode.NoDrag
     with pytest.raises(ValueError, match="Unsupported map zoom"):
         view.set_zoom(3)
+
+
+def test_zoom_step_does_not_start_a_scrollbar_resize_loop(qtbot, tmp_path: Path) -> None:
+    # Fitting to the live viewport let a 2x -> 4x step flip the scrollbars on
+    # every resize, hanging the minimap. The height sits inside that band for
+    # a wide map: too tall for a vertical bar at the barred fit, yet short
+    # enough to need one at the unbarred fit.
+    class CountingView(QtMapView):
+        resizes = 0
+
+        def resizeEvent(self, event: QResizeEvent) -> None:
+            self.resizes += 1
+            super().resizeEvent(event)
+
+    path = tmp_path / "route.png"
+    Image.new("RGB", (1000, 196), (20, 40, 60)).save(path)
+    # Hosted in a parent so the window manager cannot resize it out of the band.
+    host = QWidget()
+    qtbot.addWidget(host)
+    host.resize(640, 480)
+    view = CountingView(
+        MapDocument("Map", (MapLayer("route", "Route", "Outside", path),)), parent=host
+    )
+    extent = view.style().pixelMetric(QStyle.PixelMetric.PM_ScrollBarExtent, None, view)
+    frame = 2 * view.frameWidth()
+    width = 408
+    height = round(196 * 4 * (width - 4 - extent / 2) / 1000) + extent
+    view.setGeometry(0, 0, width + frame, height + frame)
+    host.show()
+    view.update_map(MapPosition("Outside", 0, 2, 3, True))
+    view.set_zoom(2)
+    qtbot.wait(20)
+    view.resizes = 0
+
+    view.set_zoom(4)
+    qtbot.wait(100)
+    resizes = view.resizes
+    host.close()
+
+    assert resizes <= 2
 
 
 def test_image_cache_evicts_least_recent_layer(qapp, tmp_path: Path) -> None:

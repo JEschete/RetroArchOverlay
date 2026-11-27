@@ -76,6 +76,8 @@ Qt is the required and sole UI for the overlay, manager, `launch_gui.cmd`, manag
 - Nonwrapping layers use one image and rely on scene bounds for clamped navigation.
 - Same-layer player movement updates persistent graphics items in place without rebuilding static imagery.
 - Discrete zoom levels `(1, 2, 4, 8, 16)`, native hand-drag mode, wheel stepping, and player recentering are implemented in the map component.
+- The fit scale is sized from the scrollbar-free viewport plus the bars that zoom will need, never the live viewport, so toggling scrollbars cannot feed a resize loop.
+- Zoomed minimaps follow the player as they move, pausing while the map is being dragged.
 - A rendered-pixel test proves the offscreen scene contains both source-image pixels and the dynamic player marker.
 - `QtMapWindow` provides generic layer, overlay, hide-completed, opacity, zoom, recenter, source-credit, and accessible marker-list controls.
 - Map and minimap windows read the existing view-state schema and write separate `map-qt`/`minimap-qt` geometry keys with legacy geometry fallback.

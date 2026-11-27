@@ -96,6 +96,41 @@ def test_map_location_change_resumes_following_after_layer_selection(qtbot, tmp_
     window.shutdown()
 
 
+def test_zoomed_minimap_follows_player_except_while_dragging(qtbot, tmp_path: Path) -> None:
+    path = tmp_path / "route.png"
+    Image.new("RGB", (640, 2240), (20, 40, 60)).save(path)
+    owner = QWidget()
+    qtbot.addWidget(owner)
+    window = QtMapWindow(
+        owner,
+        MapDocument("Atlas", (MapLayer("route", "Route", "Outside", path),)),
+        compact=True,
+    )
+    qtbot.addWidget(window)
+    window.resize(184, 208)
+    window.update_map(MapPosition("Outside", 0, 20, 40, True))
+    window.show_map()
+    view = window.map_view
+    view.set_zoom(8)
+
+    def view_center() -> tuple[float, float]:
+        center = view.mapToScene(view.viewport().rect().center())
+        return center.x(), center.y()
+
+    tolerance = 3 / view.transform().m11()
+    window.update_map(MapPosition("Outside", 0, 20, 70, True))
+    assert view_center() == pytest.approx(view.player_scene_positions[0], abs=tolerance)
+
+    qtbot.mousePress(view.viewport(), Qt.MouseButton.LeftButton)
+    window.update_map(MapPosition("Outside", 0, 20, 90, True))
+    assert view_center()[1] < view.player_scene_positions[0][1] - 100
+
+    qtbot.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton)
+    window.update_map(MapPosition("Outside", 0, 20, 91, True))
+    assert view_center() == pytest.approx(view.player_scene_positions[0], abs=tolerance)
+    window.shutdown()
+
+
 @pytest.mark.parametrize("compact", (False, True))
 def test_atlas_growth_preserves_open_window_and_tracks_added_world(qtbot, tmp_path: Path, compact: bool) -> None:
     path = _image(tmp_path / "atlas.png")
