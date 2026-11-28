@@ -149,8 +149,10 @@ class MapPosition:
 
 @dataclass(frozen=True, slots=True)
 class MapWaypoint:
-    x: int
-    y: int
+    # Fractional tiles are fine on a non-wrapping layer; plugins use them to
+    # fan several markers out around one location.
+    x: float
+    y: float
     title: str
     detail: str = ""
     kind: str = "point"

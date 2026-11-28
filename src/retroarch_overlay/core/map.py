@@ -1,7 +1,10 @@
+from typing import TypeVar
+
 from .models import MapDocument, MapLayer, MapPosition, MapWaypoint
 
 
 MIN_MAP_OPACITY = 0.3
+Coordinate = TypeVar("Coordinate", int, float)
 
 
 def map_viewport(position: MapPosition, local: bool) -> tuple[int, int, int, int]:
@@ -46,7 +49,9 @@ def clamp_opacity(value: float) -> float:
     return max(MIN_MAP_OPACITY, min(1.0, float(value)))
 
 
-def waypoint_source_point(waypoint: MapWaypoint, layer: MapLayer) -> tuple[int, int]:
+def waypoint_source_point(
+    waypoint: MapWaypoint, layer: MapLayer
+) -> tuple[float, float]:
     return (
         _source_coordinate(waypoint.x, layer.offset_x, layer.wrap_width, layer.wraps) * layer.tile_width
         + layer.anchor_x,
@@ -155,6 +160,8 @@ def map_layer_for_position(
     )
 
 
-def _source_coordinate(value: int, offset: int, span: int, wraps: bool) -> int:
+def _source_coordinate(
+    value: Coordinate, offset: int, span: int, wraps: bool
+) -> Coordinate:
     coordinate = value + offset
     return coordinate % max(1, span) if wraps else coordinate

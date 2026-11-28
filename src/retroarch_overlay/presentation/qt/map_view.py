@@ -7,6 +7,7 @@ from PySide6.QtCore import QPointF, QRectF, QTimer, Qt
 from PySide6.QtGui import (
     QColor,
     QHideEvent,
+    QMouseEvent,
     QPainter,
     QPainterPath,
     QPen,
@@ -25,6 +26,7 @@ from PySide6.QtWidgets import (
     QGraphicsScene,
     QGraphicsSimpleTextItem,
     QGraphicsView,
+    QStyle,
     QWidget,
 )
 
@@ -171,6 +173,7 @@ class QtMapView(QGraphicsView):
         hero_paths: dict[str, list[tuple[int, int]]] | None = None,
         animate_objectives: bool = True,
         blink_player: bool = True,
+        follow_zoomed: bool = False,
         parent: QWidget | None = None,
     ) -> None:
         if not document.layers:
@@ -231,6 +234,8 @@ class QtMapView(QGraphicsView):
         self._player_timer.setInterval(self.PLAYER_BLINK_INTERVAL_MS)
         self._player_timer.timeout.connect(self._toggle_player_blink)
         self._zoom = 1
+        self._follow_zoomed = bool(follow_zoomed)
+        self._panning = False
         self._static_build_count = 0
         self._dynamic_update_count = 0
 
@@ -483,6 +488,15 @@ class QtMapView(QGraphicsView):
         if overlay_changed:
             self._rebuild_overlay_items()
         self._update_player_items()
+        if (
+            self._follow_zoomed
+            and self._zoom > 1
+            and not self._panning
+            and self._navigation_key is None
+            and self._position is not None
+            and self._position != previous
+        ):
+            self._center_on_player()
         self._sync_path_items()
         self._apply_item_visibility()
         self._dynamic_update_count += 1
@@ -533,6 +547,16 @@ class QtMapView(QGraphicsView):
             return
         super().wheelEvent(event)
 
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._panning = True
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._panning = False
+        super().mouseReleaseEvent(event)
+
     def resizeEvent(self, event: QResizeEvent) -> None:
         center = self.mapToScene(self.viewport().rect().center())
         super().resizeEvent(event)
@@ -544,6 +568,7 @@ class QtMapView(QGraphicsView):
         self._sync_player_timer()
 
     def hideEvent(self, event: QHideEvent) -> None:
+        self._panning = False
         self._objective_timer.stop()
         self._player_timer.stop()
         self._player_blink_visible = True
@@ -1049,17 +1074,49 @@ class QtMapView(QGraphicsView):
             return
         layer = self.layers[self._layer_key]
         base_rect = _base_image_rect(layer, self._pixmap.width(), self._pixmap.height())
+        scale = self._fit_scale(base_rect) * self._zoom
         self.resetTransform()
-        self.fitInView(base_rect, Qt.AspectRatioMode.KeepAspectRatio)
-        self.scale(self._zoom, self._zoom)
-        if recenter and self._position is not None and self._position.area == layer.area:
-            source_x, source_y = map_source_point(self._position, layer)
-            if layer.wraps:
-                source_x += self._pixmap.width()
-                source_y += self._pixmap.height()
-            self.centerOn(source_x, source_y)
-        elif center is not None:
+        self.centerOn(base_rect.center())
+        self.scale(scale, scale)
+        if recenter and self._center_on_player():
+            return
+        if center is not None:
             self.centerOn(center)
+
+    def _fit_scale(self, base_rect: QRectF) -> float:
+        # fitInView measures the current viewport, which shrinks and grows as
+        # scrollbars toggle; at some sizes the zoomed fit flipped them on every
+        # resize and froze the UI. Size the fit from the viewport Qt will settle
+        # on for this zoom, so the scale is the same whether bars show or not.
+        if base_rect.isEmpty():
+            return 1.0
+        available = self.maximumViewportSize()
+        width, height = available.width(), available.height()
+        fit = _fit_ratio(base_rect, width, height)
+        scene = self.sceneRect()
+        content_width = scene.width() * fit * self._zoom
+        content_height = scene.height() * fit * self._zoom
+        extent = self.style().pixelMetric(QStyle.PixelMetric.PM_ScrollBarExtent, None, self)
+        as_needed = Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        horizontal = self.horizontalScrollBarPolicy() == as_needed and content_width > width
+        vertical = self.verticalScrollBarPolicy() == as_needed and content_height > height
+        if horizontal and not vertical:
+            vertical = self.verticalScrollBarPolicy() == as_needed and content_height > height - extent
+        if vertical and not horizontal:
+            horizontal = self.horizontalScrollBarPolicy() == as_needed and content_width > width - extent
+        if horizontal:
+            height -= extent
+        if vertical:
+            width -= extent
+        return _fit_ratio(base_rect, width, height)
+
+    def _center_on_player(self) -> bool:
+        layer = self.layers[self._layer_key]
+        if self._position is None or self._position.area != layer.area:
+            return False
+        source_x, source_y = map_source_point(self._position, layer)
+        self.centerOn(*self._central_source_point(layer, source_x, source_y))
+        return True
 
     def _central_source_point(
         self,
@@ -1096,6 +1153,15 @@ def _base_image_rect(layer: MapLayer, width: int, height: int) -> QRectF:
     if layer.wraps:
         return QRectF(width, height, width, height)
     return QRectF(0, 0, width, height)
+
+
+def _fit_ratio(rect: QRectF, width: int, height: int) -> float:
+    # Same 2px inset fitInView leaves around the fitted rect.
+    margin = 2
+    return min(
+        max(1, width - 2 * margin) / rect.width(),
+        max(1, height - 2 * margin) / rect.height(),
+    )
 
 
 def _tooltip(title: str, detail: str) -> str:
