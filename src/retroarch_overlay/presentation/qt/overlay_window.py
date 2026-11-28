@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 from ...app.controller import ControllerEvent, DiagnosticCode, OverlayDiagnostic
 from ...app.notifications import AlertNotification, AlertTracker, urgent_summary
 from ...core.map import record_map_path
+from ...core.presentation import PanelModule, section_module, without_hidden_modules
 from ...core.models import (
     LayoutProfile,
     MapDocument,
@@ -78,7 +79,15 @@ class OverlaySettings(WindowStateSettings, Protocol):
         profile: LayoutProfile,
         theme: str,
         opacity: float,
+        game: str = "",
+        hidden_modules: frozenset[str] | None = None,
     ) -> None: ...
+
+    def hidden_modules(self, game: str) -> frozenset[str]: ...
+
+    def known_modules(self, game: str) -> tuple[PanelModule, ...]: ...
+
+    def save_known_modules(self, game: str, modules: tuple[PanelModule, ...]) -> None: ...
 
     def layout_profile(self) -> LayoutProfile: ...
 
@@ -128,7 +137,10 @@ class QtOverlayWindow(QMainWindow):
         self._applying_layout_geometry = True
         self._manual_layout_override = False
         self._last_snapshot: OverlaySnapshot | None = None
+        self._source_snapshot: OverlaySnapshot | None = None
         self._last_content_scope = ""
+        self._hidden_modules: dict[str, frozenset[str]] = {}
+        self._known_modules: dict[str, dict[str, PanelModule]] = {}
         self._secondary_window: QtSecondaryPanelWindow | None = None
         self._map_document: MapDocument | None = None
         self._map_position: MapPosition | None = None
@@ -354,8 +366,25 @@ class QtOverlayWindow(QMainWindow):
 
     def _render_snapshot(self, snapshot: OverlaySnapshot) -> None:
         content_scope = _content_scope(self._controller.content_key, snapshot.game)
-        if snapshot == self._last_snapshot and content_scope == self._last_content_scope:
+        if snapshot == self._source_snapshot and content_scope == self._last_content_scope:
             return
+        self._source_snapshot = snapshot
+        self._learn_modules(snapshot)
+        self._present_snapshot(snapshot, content_scope)
+
+    def _present_snapshot(
+        self,
+        source: OverlaySnapshot,
+        content_scope: str,
+        *,
+        notify: bool = True,
+    ) -> None:
+        hidden = self._hidden_modules_for(source.game)
+        snapshot = (
+            replace(source, sections=without_hidden_modules(source.sections, hidden))
+            if hidden
+            else source
+        )
         if self._current_game and self._current_game != snapshot.game:
             self._active_roles[self._current_game] = self.document_view.state.active_role
         self._current_game = snapshot.game
@@ -363,7 +392,9 @@ class QtOverlayWindow(QMainWindow):
         self._last_content_scope = content_scope
         self._sync_map_tools(snapshot)
         self._set_urgent_summary(urgent_summary(snapshot))
-        self.toast_queue.enqueue(self._alert_tracker.observe(snapshot, content_scope))
+        alerts = self._alert_tracker.observe(snapshot, content_scope)
+        if notify:
+            self.toast_queue.enqueue(alerts)
         self.document_view.set_snapshot(
             snapshot,
             content_scope=content_scope,
@@ -396,6 +427,7 @@ class QtOverlayWindow(QMainWindow):
 
     def _render_diagnostic(self, diagnostic: OverlayDiagnostic) -> None:
         self._last_snapshot = None
+        self._source_snapshot = None
         self._last_content_scope = ""
         self._clear_map_tools()
         self._layout_manager.deactivate()
@@ -465,12 +497,22 @@ class QtOverlayWindow(QMainWindow):
             self._settings_dialog.raise_()
             self._settings_dialog.activateWindow()
             return
+        game = self._current_game
+        hidden = self._hidden_modules_for(game)
+        modules = dict(self._known_modules.get(game, {}))
+        for key in hidden - modules.keys():
+            modules[key] = PanelModule(key, key)
         dialog = QtOverlaySettingsDialog(
             self._layout_manager.profile,
             self._theme_preference,
             self._overlay_opacity,
-            self._save_overlay_settings,
+            lambda profile, theme, opacity, hidden_modules: self._save_overlay_settings(
+                profile, theme, opacity, hidden_modules, game
+            ),
             self,
+            modules=tuple(modules.values()),
+            hidden_modules=hidden,
+            game=game,
         )
         self._settings_dialog = dialog
         dialog.destroyed.connect(
@@ -489,16 +531,69 @@ class QtOverlayWindow(QMainWindow):
         profile: LayoutProfile,
         theme: str,
         opacity: float,
+        hidden_modules: frozenset[str] = frozenset(),
+        game: str = "",
     ) -> None:
+        previous_hidden = self._hidden_modules_for(game)
         if self._settings is not None:
-            self._settings.save_overlay_preferences(profile, theme, opacity)
+            self._settings.save_overlay_preferences(
+                profile,
+                theme,
+                opacity,
+                game,
+                hidden_modules if game else None,
+            )
         self._manual_layout_override = False
         self._layout_manager.deactivate()
         self._layout_manager.profile = profile
         self._overlay_opacity = opacity
         self.setWindowOpacity(opacity)
         self.set_theme(theme)
+        if game and hidden_modules != previous_hidden:
+            self._hidden_modules[game] = hidden_modules
+            source = self._source_snapshot
+            if source is not None and source.game == game:
+                self._present_snapshot(source, self._last_content_scope, notify=False)
         self._refresh_layout()
+
+    def _hidden_modules_for(self, game: str) -> frozenset[str]:
+        if not game:
+            return frozenset()
+        hidden = self._hidden_modules.get(game)
+        if hidden is None:
+            hidden = (
+                self._settings.hidden_modules(game)
+                if self._settings is not None
+                else frozenset()
+            )
+            self._hidden_modules[game] = hidden
+        return hidden
+
+    def _learn_modules(self, snapshot: OverlaySnapshot) -> None:
+        """Remember every section a game has shown so it can be hidden later."""
+        game = snapshot.game
+        if not game:
+            return
+        known = self._known_modules.get(game)
+        if known is None:
+            stored = (
+                self._settings.known_modules(game)
+                if self._settings is not None
+                else ()
+            )
+            known = {module.key: module for module in stored}
+            self._known_modules[game] = known
+        added = False
+        for section in snapshot.sections:
+            module = section_module(section)
+            if module.key not in known:
+                known[module.key] = module
+                added = True
+        if added and self._settings is not None:
+            try:
+                self._settings.save_known_modules(game, tuple(known.values()))
+            except (OSError, ValueError) as error:
+                LOGGER.warning("Unable to save overlay modules: %s", error)
 
     def moveEvent(self, event: QMoveEvent) -> None:
         super().moveEvent(event)

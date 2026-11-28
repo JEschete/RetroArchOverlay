@@ -1,5 +1,11 @@
 from retroarch_overlay.core.models import PanelAction, PanelRow, PanelSection
-from retroarch_overlay.core.presentation import compact_secondary_sections, filter_detail_rows
+from retroarch_overlay.core.presentation import (
+    PanelModule,
+    compact_secondary_sections,
+    filter_detail_rows,
+    section_module,
+    without_hidden_modules,
+)
 
 
 def test_legacy_panel_document_construction_keeps_empty_stable_keys() -> None:
@@ -68,3 +74,18 @@ def test_detail_filter_matches_row_text_and_detail() -> None:
     assert filter_detail_rows(rows, "slime") == rows[:1]
     assert filter_detail_rows(rows, "icebolt") == rows[1:]
     assert filter_detail_rows(rows, "weak") == rows
+
+
+def test_section_modules_use_stable_keys_and_short_titles() -> None:
+    keyed = PanelSection("Journal · 3 new", (), role="goals", key="journal")
+    untitled = PanelSection(" Party · 6 ", ())
+    other = PanelSection("Battle", (), key="battle")
+
+    assert section_module(keyed) == PanelModule("journal", "Journal", "goals")
+    assert section_module(untitled) == PanelModule(" Party · 6 ", "Party", "context")
+    assert without_hidden_modules((keyed, untitled, other), frozenset({"journal"})) == (
+        untitled,
+        other,
+    )
+    sections = (keyed, other)
+    assert without_hidden_modules(sections, frozenset()) is sections

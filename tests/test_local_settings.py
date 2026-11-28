@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from retroarch_overlay.core.presentation import PanelModule
 from retroarch_overlay.local_settings import LocalPluginSettings
 from retroarch_overlay.models import LayoutProfile, ScreenRect
 
@@ -197,6 +198,50 @@ class ThemeAndRoleTests(unittest.TestCase):
             self.assertEqual(reloaded.layout_profile(), profile)
             self.assertEqual(reloaded.theme(), "dark")
             self.assertEqual(reloaded.overlay_opacity(), 0.75)
+
+    def test_hidden_modules_are_saved_with_the_preferences_per_game(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            settings = LocalPluginSettings(Path(directory) / "local_settings.json")
+            profile = LayoutProfile()
+
+            settings.save_overlay_preferences(
+                profile, "dark", 1.0, "First", frozenset({"journal", "battle"})
+            )
+            settings.save_overlay_preferences(
+                profile, "dark", 1.0, "Second", frozenset({"party"})
+            )
+            settings.save_overlay_preferences(profile, "light", 1.0)
+
+            reloaded = LocalPluginSettings(settings.path)
+            self.assertEqual(reloaded.hidden_modules("First"), {"journal", "battle"})
+            self.assertEqual(reloaded.hidden_modules("Second"), {"party"})
+
+            settings.save_overlay_preferences(profile, "dark", 1.0, "First", frozenset())
+            self.assertEqual(
+                LocalPluginSettings(settings.path).hidden_modules("First"), frozenset()
+            )
+            self.assertNotIn("First", settings._document()["hidden_modules"])
+
+    def test_known_modules_round_trip_and_skip_malformed_entries(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "local_settings.json"
+            settings = LocalPluginSettings(path)
+            modules = (
+                PanelModule("battle", "Battle", "urgent"),
+                PanelModule("journal", "Journal"),
+            )
+
+            settings.save_known_modules("Game", modules)
+            self.assertEqual(LocalPluginSettings(path).known_modules("Game"), modules)
+
+            document = json.loads(path.read_text(encoding="utf-8"))
+            document["known_modules"]["Game"]["broken"] = "not an object"
+            document["hidden_modules"] = {"Game": ["party", 3, ""]}
+            path.write_text(json.dumps(document), encoding="utf-8")
+            reloaded = LocalPluginSettings(path)
+            self.assertEqual(reloaded.known_modules("Game"), modules)
+            self.assertEqual(reloaded.hidden_modules("Game"), {"party"})
+            self.assertEqual(reloaded.known_modules("Other"), ())
 
     def test_theme_defaults_to_auto_and_round_trips(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

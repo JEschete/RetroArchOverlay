@@ -4,6 +4,7 @@ import tempfile
 from pathlib import Path
 
 from .core.models import LayoutProfile, ScreenRect
+from .core.presentation import PanelModule
 
 
 def default_local_settings_path() -> Path:
@@ -91,6 +92,8 @@ class LocalPluginSettings:
         profile: LayoutProfile,
         theme: str,
         opacity: float,
+        game: str = "",
+        hidden_modules: frozenset[str] | None = None,
     ) -> None:
         document = self._document()
         document["layout_profile"] = {
@@ -106,6 +109,44 @@ class LocalPluginSettings:
             max(0.3, min(1.0, float(opacity))),
             2,
         )
+        if game and hidden_modules is not None:
+            hidden = _object(document, "hidden_modules")
+            if hidden_modules:
+                hidden[game] = sorted(hidden_modules)
+            else:
+                hidden.pop(game, None)
+        self._write(document)
+
+    def hidden_modules(self, game: str) -> frozenset[str]:
+        values = self._document().get("hidden_modules", {})
+        stored = values.get(game) if isinstance(values, dict) else None
+        if not isinstance(stored, list):
+            return frozenset()
+        return frozenset(value for value in stored if isinstance(value, str) and value)
+
+    def known_modules(self, game: str) -> tuple[PanelModule, ...]:
+        values = self._document().get("known_modules", {})
+        stored = values.get(game) if isinstance(values, dict) else None
+        if not isinstance(stored, dict):
+            return ()
+        return tuple(
+            PanelModule(
+                key,
+                _string(value.get("title"), key),
+                _string(value.get("role"), "context"),
+            )
+            for key, value in stored.items()
+            if isinstance(key, str) and key and isinstance(value, dict)
+        )
+
+    def save_known_modules(self, game: str, modules: tuple[PanelModule, ...]) -> None:
+        if not game:
+            return
+        document = self._document()
+        _object(document, "known_modules")[game] = {
+            module.key: {"title": module.title, "role": module.role}
+            for module in modules
+        }
         self._write(document)
 
     def window_geometry(self, key: str) -> ScreenRect | None:
@@ -372,6 +413,14 @@ def _write_json_atomic(
 
 def _string(value: object, default: str) -> str:
     return value if isinstance(value, str) and value else default
+
+
+def _object(document: dict[str, object], key: str) -> dict[str, object]:
+    value = document.get(key)
+    if not isinstance(value, dict):
+        value = {}
+        document[key] = value
+    return value
 
 
 def _integer(value: object, default: int) -> int:

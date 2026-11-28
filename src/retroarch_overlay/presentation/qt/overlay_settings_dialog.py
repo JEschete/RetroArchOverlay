@@ -3,21 +3,36 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
     QFormLayout,
+    QHBoxLayout,
     QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QPushButton,
     QSpinBox,
     QVBoxLayout,
     QWidget,
 )
 
 from ...core.models import LayoutProfile
+from ...core.presentation import PanelModule
 from ..theme import THEME_CHOICES
 from .theme import apply_qt_theme
+
+
+MODULE_GROUPS = (
+    ("urgent", "Pinned"),
+    ("area", "Area"),
+    ("party", "Party"),
+    ("goals", "Goals"),
+)
+MODULE_KEY_ROLE = Qt.ItemDataRole.UserRole
 
 
 class QtOverlaySettingsDialog(QDialog):
@@ -26,8 +41,12 @@ class QtOverlaySettingsDialog(QDialog):
         profile: LayoutProfile,
         theme: str,
         opacity: float,
-        on_save: Callable[[LayoutProfile, str, float], None],
+        on_save: Callable[[LayoutProfile, str, float, frozenset[str]], None],
         parent: QWidget | None = None,
+        *,
+        modules: tuple[PanelModule, ...] = (),
+        hidden_modules: frozenset[str] = frozenset(),
+        game: str = "",
     ) -> None:
         super().__init__(parent)
         self._on_save = on_save
@@ -102,6 +121,33 @@ class QtOverlaySettingsDialog(QDialog):
         form.addRow("RetroArch", self.manage_window)
         layout.addLayout(form)
 
+        self.modules_label = QLabel(
+            f"Modules shown for {game}" if game else "Modules",
+            self,
+        )
+        layout.addWidget(self.modules_label)
+        self.modules = QListWidget(self)
+        self.modules.setAccessibleName("Visible modules")
+        self.modules.setMinimumHeight(220)
+        self._populate_modules(modules, hidden_modules)
+        layout.addWidget(self.modules, 1)
+        module_buttons = QHBoxLayout()
+        self.show_all_modules = QPushButton("Show all", self)
+        self.show_all_modules.clicked.connect(lambda: self._check_all_modules(True))
+        module_buttons.addWidget(self.show_all_modules)
+        self.hide_all_modules = QPushButton("Hide all", self)
+        self.hide_all_modules.clicked.connect(lambda: self._check_all_modules(False))
+        module_buttons.addWidget(self.hide_all_modules)
+        module_buttons.addStretch(1)
+        layout.addLayout(module_buttons)
+        for widget in (
+            self.modules_label,
+            self.modules,
+            self.show_all_modules,
+            self.hide_all_modules,
+        ):
+            widget.setVisible(bool(modules))
+
         self.status_label = QLabel(self)
         self.status_label.setWordWrap(True)
         self.status_label.setAccessibleDescription("Overlay settings result")
@@ -128,14 +174,71 @@ class QtOverlaySettingsDialog(QDialog):
         )
         return profile, str(self.theme.currentData()), self.opacity.value() / 100
 
+    def hidden_modules(self) -> frozenset[str]:
+        return frozenset(
+            str(item.data(MODULE_KEY_ROLE))
+            for item in self._module_items()
+            if item.checkState() != Qt.CheckState.Checked
+        )
+
     def save(self) -> None:
         profile, theme, opacity = self.values()
         try:
-            self._on_save(profile, theme, opacity)
+            self._on_save(profile, theme, opacity, self.hidden_modules())
         except (OSError, ValueError) as error:
             self.status_label.setText(f"Unable to save overlay settings: {error}")
             return
         self.accept()
+
+    def _populate_modules(
+        self,
+        modules: tuple[PanelModule, ...],
+        hidden: frozenset[str],
+    ) -> None:
+        titles = dict(MODULE_GROUPS)
+        order = {role: index for index, (role, _) in enumerate(MODULE_GROUPS)}
+        current_group = None
+        for module in sorted(
+            modules,
+            key=lambda module: (
+                order.get(module.role, len(order)),
+                module.title.casefold(),
+                module.key,
+            ),
+        ):
+            group = titles.get(module.role, "Other")
+            if group != current_group:
+                current_group = group
+                heading = QListWidgetItem(group, self.modules)
+                heading.setFlags(Qt.ItemFlag.NoItemFlags)
+                font = QFont(heading.font())
+                font.setBold(True)
+                heading.setFont(font)
+            item = QListWidgetItem(module.title, self.modules)
+            item.setData(MODULE_KEY_ROLE, module.key)
+            item.setToolTip(module.key)
+            item.setFlags(
+                Qt.ItemFlag.ItemIsEnabled
+                | Qt.ItemFlag.ItemIsSelectable
+                | Qt.ItemFlag.ItemIsUserCheckable
+            )
+            item.setCheckState(
+                Qt.CheckState.Unchecked
+                if module.key in hidden
+                else Qt.CheckState.Checked
+            )
+
+    def _module_items(self) -> tuple[QListWidgetItem, ...]:
+        return tuple(
+            item
+            for item in (self.modules.item(row) for row in range(self.modules.count()))
+            if item is not None and item.data(MODULE_KEY_ROLE) is not None
+        )
+
+    def _check_all_modules(self, checked: bool) -> None:
+        state = Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
+        for item in self._module_items():
+            item.setCheckState(state)
 
 
 def _choice(

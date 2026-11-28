@@ -56,8 +56,9 @@ Qt is the required and sole UI for the overlay, manager, `launch_gui.cmd`, manag
 - `retroarch-overlay` and `retroarch-overlay-manager` bootstrap Qt directly and reject the removed `--ui` selector.
 - Local settings and hero-path documents now use same-directory temporary files, flush plus `fsync`, atomic replacement, and failure cleanup; forced replacement failures preserve prior files byte-for-byte.
 - Qt loads the existing theme, saved opacity, and per-game active role through `LocalPluginSettings`.
-- The nonblocking Qt overlay settings dialog edits layout mode, side, width, density, game scaling, RetroArch-window management, theme, and opacity with validated ranges and choices.
-- Saving overlay preferences writes profile, theme, and opacity in one atomic document update, then applies the Qt layout, native opacity, and resolved theme immediately; persistence failures remain visible without partially applying runtime state.
+- The nonblocking Qt overlay settings dialog edits layout mode, side, width, density, game scaling, RetroArch-window management, theme, opacity, and per-game module visibility with validated ranges and choices.
+- Saving overlay preferences writes profile, theme, opacity, and the current game's hidden modules in one atomic document update, then applies the Qt layout, native opacity, resolved theme, and module filter immediately; persistence failures remain visible without partially applying runtime state.
+- The overlay learns each game's modules from section keys as snapshots arrive and persists them, so the module checklist needs no plugin contract change; hidden modules are filtered once at snapshot intake, before the rail, urgent strip, and alert tracker see them.
 - Qt writes window geometry under `main-qt` and retains legacy geometry migration support.
 - First Qt launch combines the legacy `main` position with `main-native` size, then constrains it to the nearest current monitor work area.
 - Removed-monitor, negative-coordinate monitor, oversized-window, and Qt-specific geometry cases have pure regression coverage.
@@ -231,7 +232,7 @@ PySide6-Essentials is a required dependency. Qt is the only production UI.
 - `presentation/qt/map_view.py`: lazy graphics scene, wrapping tiles, calibrated markers, overlays, zoom, and bounded cache
 - `presentation/qt/map_window.py`: complete generic map/minimap controls, persistence, accessibility, and lifecycle
 - `presentation/qt/notifications.py`: accessible parent-owned sequential alert queue
-- `presentation/qt/overlay_settings_dialog.py`: nonblocking validated layout/theme/opacity settings
+- `presentation/qt/overlay_settings_dialog.py`: nonblocking validated layout/theme/opacity/module-visibility settings
 - `presentation/qt/plugin_manager_models.py`: installed/catalog table models and proxy filtering
 - `presentation/qt/plugin_manager_window.py`: operational Qt installed/catalog manager shell
 - `presentation/qt/overlay_window.py`: production shell for snapshots, diagnostics, controls, and lifecycle

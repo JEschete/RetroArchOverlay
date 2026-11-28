@@ -1,6 +1,31 @@
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from .models import PanelRow, PanelSection
+
+
+@dataclass(frozen=True, slots=True)
+class PanelModule:
+    """A section the player can hide, identified by its stable section key."""
+
+    key: str
+    title: str
+    role: str = "context"
+
+
+def section_module(section: PanelSection) -> PanelModule:
+    key = section.key.strip() or section.title
+    title = section.title.split(" · ", 1)[0].strip() or key
+    return PanelModule(key, title, section.role)
+
+
+def without_hidden_modules(
+    sections: tuple[PanelSection, ...], hidden: frozenset[str]
+) -> tuple[PanelSection, ...]:
+    if not hidden:
+        return sections
+    return tuple(
+        section for section in sections if section_module(section).key not in hidden
+    )
 
 
 def filter_detail_rows(
