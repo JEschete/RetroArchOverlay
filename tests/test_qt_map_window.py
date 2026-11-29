@@ -152,6 +152,24 @@ def test_atlas_growth_preserves_open_window_and_tracks_added_world(qtbot, tmp_pa
     window.shutdown()
 
 
+def test_renamed_layer_updates_its_selector_entry(qtbot, tmp_path: Path) -> None:
+    document = _document(tmp_path)
+    owner = QWidget()
+    qtbot.addWidget(owner)
+    window = QtMapWindow(owner, document)
+    qtbot.addWidget(window)
+    renamed = replace(
+        document,
+        layers=(replace(document.layers[0], title="World 2"), *document.layers[1:]),
+    )
+
+    assert window.update_document(renamed)
+    assert window.layer_combo.itemText(0) == "World 2"
+    assert window.layer_combo.itemData(0) == "world"
+    assert window.layer_combo.itemText(1) == "Underworld"
+    window.shutdown()
+
+
 def test_restores_existing_view_schema_and_legacy_geometry(qtbot, tmp_path: Path) -> None:
     settings = LocalPluginSettings(tmp_path / "local_settings.json")
     settings.save_map_view_state(

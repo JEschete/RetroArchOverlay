@@ -542,6 +542,47 @@ def test_map_tools_record_hidden_path_and_open_map_and_minimap(
     }
 
 
+def test_procedural_layer_trail_restarts_per_image_and_is_never_saved(
+    qtbot,
+    tmp_path: Path,
+) -> None:
+    settings = LocalPluginSettings(tmp_path / "local_settings.json")
+    settings.save_hero_paths("Atlas", {"world": [(1, 1)], "floor": [(5, 5)]})
+    world_image = tmp_path / "world.png"
+    Image.new("RGB", (64, 64), (20, 40, 60)).save(world_image)
+
+    def floor_snapshot(image_name: str, x: int) -> OverlaySnapshot:
+        image = tmp_path / image_name
+        Image.new("RGB", (64, 64), (60, 40, 20)).save(image)
+        layers = (
+            MapLayer("world", "World", "Outside", world_image),
+            MapLayer("floor", "Floor", "Pyramid", image, procedural=True),
+        )
+        return replace(
+            _snapshot(),
+            map_position=MapPosition("Pyramid", 0, x, 1, True),
+            map_document=MapDocument("Atlas", layers),
+        )
+
+    window = QtOverlayWindow(StubController(), settings=settings)
+    qtbot.addWidget(window)
+    window.show()
+
+    window.render_event(floor_snapshot("floor-1.png", 1))
+    assert window._hero_paths == {"world": [(1, 1)], "floor": [(16, 16)]}
+
+    window.render_event(floor_snapshot("floor-1.png", 2))
+    assert window._hero_paths["floor"] == [(16, 16), (32, 16)]
+
+    window.render_event(floor_snapshot("floor-2.png", 3))
+    assert window._hero_paths["floor"] == [(48, 16)]
+
+    window.close()
+    assert LocalPluginSettings(settings.path).hero_paths("Atlas") == {
+        "world": [(1, 1)]
+    }
+
+
 def test_changed_map_document_retires_old_windows_and_diagnostic_clears_tools(
     qtbot,
     tmp_path: Path,

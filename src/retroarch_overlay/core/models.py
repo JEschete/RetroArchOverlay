@@ -203,6 +203,9 @@ class MapLayer:
     image_variants: tuple[MapLayer, ...] = ()
     # Name of this layer's own image in the view selector when variants exist.
     image_title: str = "Cutaway"
+    # Generated per visit (a random dungeon floor): the hero trail restarts
+    # whenever image_path changes and is never saved between sessions.
+    procedural: bool = False
 
 
 @dataclass(frozen=True, slots=True)

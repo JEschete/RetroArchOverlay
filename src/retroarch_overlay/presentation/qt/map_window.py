@@ -238,6 +238,10 @@ class QtMapWindow(QWidget):
                 for layer in document.layers:
                     self.layer_combo.addItem(layer.title, layer.key)
                 self.layer_combo.setCurrentIndex(self.layer_combo.findData(self.map_view.layer_key))
+        else:
+            for index, layer in enumerate(document.layers):
+                if self.layer_combo.itemText(index) != layer.title:
+                    self.layer_combo.setItemText(index, layer.title)
         return True
 
     def show_map(self) -> None:

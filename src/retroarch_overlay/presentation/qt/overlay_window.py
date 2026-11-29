@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import replace
+from pathlib import Path
 from typing import Protocol
 
 from PySide6.QtCore import QTimer, Qt, Slot
@@ -152,6 +153,8 @@ class QtOverlayWindow(QMainWindow):
         self._map_retire_timer.timeout.connect(self._destroy_map_windows)
         self._hero_paths: dict[str, list[tuple[int, int]]] = {}
         self._hero_paths_title = ""
+        # Last image of each procedural layer: a new one restarts its trail.
+        self._procedural_images: dict[str, Path] = {}
         self._animate_map_objectives = animate_map_objectives
         self._alert_tracker = AlertTracker()
         self._settings_dialog: QtOverlaySettingsDialog | None = None
@@ -791,6 +794,11 @@ class QtOverlayWindow(QMainWindow):
                 else {}
             )
             self._hero_paths_title = document.title
+            self._procedural_images = {}
+        for layer in document.layers:
+            if layer.procedural and self._procedural_images.get(layer.key) != layer.image_path:
+                self._hero_paths.pop(layer.key, None)
+                self._procedural_images[layer.key] = layer.image_path
         self._map_document = document
         self._map_position = position
         self._map_overlays = snapshot.map_overlays
@@ -877,7 +885,11 @@ class QtOverlayWindow(QMainWindow):
         try:
             self._settings.save_hero_paths(
                 self._hero_paths_title,
-                self._hero_paths,
+                {
+                    key: points
+                    for key, points in self._hero_paths.items()
+                    if key not in self._procedural_images
+                },
             )
         except (OSError, ValueError) as error:
             LOGGER.warning("Unable to save Qt hero paths: %s", error)
