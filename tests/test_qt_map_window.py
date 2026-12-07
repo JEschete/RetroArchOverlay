@@ -131,6 +131,46 @@ def test_zoomed_minimap_follows_player_except_while_dragging(qtbot, tmp_path: Pa
     window.shutdown()
 
 
+def test_full_map_follow_toggle_pans_with_player_and_is_saved(qtbot, tmp_path: Path) -> None:
+    path = tmp_path / "route.png"
+    Image.new("RGB", (640, 2240), (20, 40, 60)).save(path)
+    owner = QWidget()
+    qtbot.addWidget(owner)
+    window = QtMapWindow(owner, MapDocument("Atlas", (MapLayer("route", "Route", "Outside", path),)))
+    qtbot.addWidget(window)
+    window.update_map(MapPosition("Outside", 0, 20, 40, True))
+    window.show_map()
+    view = window.map_view
+    window.zoom_in.click()
+    window.zoom_in.click()
+    assert view.zoom == 4 and not window.follow_check.isChecked()
+
+    def view_center() -> tuple[float, float]:
+        center = view.mapToScene(view.viewport().rect().center())
+        return center.x(), center.y()
+
+    before = view_center()
+    window.update_map(MapPosition("Outside", 0, 20, 60, True))
+    assert view_center() == before  # not following: the view stays put
+
+    window.follow_check.setChecked(True)
+    tolerance = 3 / view.transform().m11()
+    assert view_center() == pytest.approx(view.player_scene_positions[0], abs=tolerance)
+    window.update_map(MapPosition("Outside", 0, 20, 80, True))
+    assert view_center() == pytest.approx(view.player_scene_positions[0], abs=tolerance)
+    assert window.view_state()["follow"] is True and window.view_state()["zoom"] == 4
+    window.shutdown()
+
+
+def test_minimap_starts_zoomed_and_following(qtbot, tmp_path: Path) -> None:
+    owner = QWidget()
+    qtbot.addWidget(owner)
+    window = QtMapWindow(owner, _document(tmp_path), compact=True)
+    qtbot.addWidget(window)
+    assert window.map_view.zoom == 4 and window.map_view.follows_player
+    window.shutdown()
+
+
 @pytest.mark.parametrize("compact", (False, True))
 def test_atlas_growth_preserves_open_window_and_tracks_added_world(qtbot, tmp_path: Path, compact: bool) -> None:
     path = _image(tmp_path / "atlas.png")

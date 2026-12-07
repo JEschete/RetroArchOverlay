@@ -274,6 +274,16 @@ class QtMapView(QGraphicsView):
         return self._zoom
 
     @property
+    def follows_player(self) -> bool:
+        return self._follow_zoomed
+
+    def set_follow_player(self, enabled: bool) -> None:
+        """Keep the player centred while zoomed in; re-centres at once when turned on."""
+        self._follow_zoomed = bool(enabled)
+        if self._follow_zoomed and self._zoom > 1 and self._navigation_key is None:
+            self._center_on_player()
+
+    @property
     def image_cache(self) -> QtMapImageCache:
         return self._image_cache
 

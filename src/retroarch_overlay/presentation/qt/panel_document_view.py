@@ -308,7 +308,10 @@ class PanelSectionWidget(QFrame):
                 column_layout = QVBoxLayout(host)
                 column_layout.setContentsMargins(0, 0, 0, 0)
                 title = QLabel(host)
-                title.setWordWrap(True)
+                # Word wrap gives the label a height-for-width that balloons when the column is
+                # measured narrow, leaving a tall blank band above the rows.
+                title.setWordWrap(False)
+                title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
                 rows = PanelRowListView(parent=host)
                 rows.content_height_changed.connect(self.schedule_fit_to_contents)
                 column_layout.addWidget(title)

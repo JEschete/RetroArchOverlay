@@ -37,12 +37,16 @@ from .window_state import (
 
 LOGGER = logging.getLogger(__name__)
 
+MINIMAP_ZOOM = 4
+
 OVERLAY_LABELS = {
     "player": "Player",
     "path": "Hero's path",
     "objective": "Next objective",
     "entrance": "Entrances",
     "collectibles": "Collectibles",
+    "story_chests": "Story chests",
+    "optional_chests": "Optional chests",
     "npcs": "NPCs",
     "entities": "Entities",
     "encounters": "Enemies",
@@ -121,6 +125,12 @@ class QtMapWindow(QWidget):
         self.center_button.setAccessibleName("Center map on player")
         self.center_button.clicked.connect(self.map_view_recenter)
         toolbar_layout.addWidget(self.center_button)
+        self.follow_check = QCheckBox("Follow", self.toolbar)
+        self.follow_check.setAccessibleName("Keep the player centred while zoomed in")
+        self.follow_check.setToolTip("Pan with the player when zoomed in")
+        self.follow_check.setChecked(compact)
+        self.follow_check.toggled.connect(self._follow_changed)
+        toolbar_layout.addWidget(self.follow_check)
         layout.addWidget(self.toolbar)
 
         self.overlay_bar = QFrame(self)
@@ -197,6 +207,9 @@ class QtMapWindow(QWidget):
             settings.map_view_state(self._state_key) if settings is not None else {}
         )
         self._restore_view_state(initial_view)
+        if compact and "zoom" not in initial_view:
+            self.map_view.set_zoom(MINIMAP_ZOOM)  # a minimap is for the area around the player
+            self.zoom_label.setText(f"{MINIMAP_ZOOM}×")
         if compact and not initial_view:
             for kind in ("collectibles", "npcs"):
                 self.map_view.set_overlay_visible(kind, True)
@@ -271,6 +284,8 @@ class QtMapWindow(QWidget):
             "overlays": self.map_view.overlay_visibility,
             "hide_completed": self.map_view.hide_completed,
             "opacity": round(clamp_opacity(self.windowOpacity()), 2),
+            "zoom": self.map_view.zoom,
+            "follow": self.map_view.follows_player,
         }
 
     def closeEvent(self, event: QCloseEvent) -> None:
@@ -301,6 +316,15 @@ class QtMapWindow(QWidget):
             with QSignalBlocker(self.hide_completed):
                 self.hide_completed.setChecked(hide_completed)
             self.map_view.set_hide_completed(hide_completed)
+        follow = state.get("follow")
+        if isinstance(follow, bool):
+            with QSignalBlocker(self.follow_check):
+                self.follow_check.setChecked(follow)
+            self.map_view.set_follow_player(follow)
+        zoom = state.get("zoom")
+        if isinstance(zoom, int) and not isinstance(zoom, bool) and zoom in self.map_view.ZOOM_LEVELS:
+            self.map_view.set_zoom(zoom)
+            self.zoom_label.setText(f"{zoom}×")
         opacity = state.get("opacity")
         if isinstance(opacity, (int, float)) and not isinstance(opacity, bool):
             value = clamp_opacity(float(opacity))
@@ -373,6 +397,11 @@ class QtMapWindow(QWidget):
     def _change_zoom(self, steps: int) -> None:
         zoom = self.map_view.change_zoom(steps)
         self.zoom_label.setText(f"{zoom}×")
+        self._view_changed()
+
+    def _follow_changed(self, enabled: bool) -> None:
+        self.map_view.set_follow_player(enabled)
+        self._view_changed()
 
     def map_view_recenter(self) -> None:
         self.map_view.follow_player()
