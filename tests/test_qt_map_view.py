@@ -1,4 +1,5 @@
 from pathlib import Path
+from threading import get_ident
 from unittest.mock import Mock
 
 import pytest
@@ -39,6 +40,24 @@ def test_document_construction_is_lazy_and_loader_runs_once(qtbot, tmp_path: Pat
     loader.assert_called_once_with()
     assert view.static_build_count == 1
     assert view.dynamic_update_count == 1
+
+
+def test_background_image_loading_runs_outside_the_ui_thread(qtbot, tmp_path: Path) -> None:
+    path = _image(tmp_path / "world.png")
+    caller = get_ident()
+    threads: list[int] = []
+
+    def load() -> Path:
+        threads.append(get_ident())
+        return path
+
+    layer = MapLayer("world", "World", "Outside", path, image_loader=load, background_image=True)
+    view = QtMapView(MapDocument("Map", (layer,)))
+    qtbot.addWidget(view)
+    view.update_map(MapPosition("Outside", 0, 0, 0, True))
+    assert view.image_item_count == 0
+    qtbot.waitUntil(lambda: view.image_item_count == 1)
+    assert len(threads) == 1 and threads[0] != caller
 
 
 def test_wrapping_layer_uses_shared_pixmap_tiles_and_calibrated_player_copies(

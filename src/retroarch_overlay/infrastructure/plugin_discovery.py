@@ -107,10 +107,10 @@ def discover_plugin_repositories(roots: tuple[Path, ...]) -> PluginDiscoveryResu
     for discovery_root in roots:
         if not discovery_root.is_dir():
             continue
-        for repository_root in sorted(
-            (path for path in discovery_root.iterdir() if path.is_dir()),
-            key=lambda path: path.name.casefold(),
-        ):
+        candidates = ((discovery_root,) if (discovery_root / "plugin.toml").is_file() else sorted(
+            (path for path in discovery_root.iterdir() if path.is_dir()), key=lambda path: path.name.casefold()
+        ))
+        for repository_root in candidates:
             if not (repository_root / "plugin.toml").is_file():
                 continue
             try:

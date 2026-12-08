@@ -9,6 +9,12 @@ class RetroArchError(RuntimeError):
     pass
 
 
+class PartialMemoryWrite(RetroArchError):
+    def __init__(self, address: int, written: int, expected: int) -> None:
+        super().__init__(f"RetroArch wrote only {written} of {expected} bytes at ${address:04X}")
+        self.written = written
+
+
 def parse_status_response(response: str) -> RetroArchStatus:
     parts = response.strip().split(" ", 2)
     if len(parts) < 2 or parts[0] != "GET_STATUS":
@@ -43,12 +49,20 @@ class RetroArchClient:
     _ALLOWED_COMMANDS = frozenset({"GET_STATUS", "READ_CORE_MEMORY"})
     _MEMORY_CHUNK_SIZE = 256
 
-    def __init__(self, host: str = "127.0.0.1", port: int = 55355, timeout: float = 0.4):
+    def __init__(self, host: str = "127.0.0.1", port: int = 55355, timeout: float = 0.4,
+                 *, practice_writes: bool = False):
+        if practice_writes and host != "127.0.0.1":
+            raise ValueError("Practice writes require a local RetroArch connection at 127.0.0.1")
         self.host = host
         self.port = port
         self.timeout = timeout
         self._connection: socket.socket | None = None
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+        self._practice_writes = practice_writes
+
+    @property
+    def practice_writes(self) -> bool:
+        return self._practice_writes
 
     def close(self) -> None:
         with self._lock:
@@ -69,7 +83,7 @@ class RetroArchClient:
 
     def _request(self, command: str) -> str:
         verb = command.partition(" ")[0]
-        if verb not in self._ALLOWED_COMMANDS:
+        if verb not in self._ALLOWED_COMMANDS and not (self._practice_writes and verb == "WRITE_CORE_MEMORY"):
             raise RetroArchError(f"Command is not permitted: {verb}")
 
         with self._lock:
@@ -87,6 +101,28 @@ class RetroArchClient:
 
     def get_status(self) -> RetroArchStatus:
         return parse_status_response(self._request("GET_STATUS"))
+
+    def compare_and_write(self, address: int, before: bytes, after: bytes, status: RetroArchStatus) -> None:
+        """Perform an explicitly enabled, bounded practice edit against the same content."""
+        if not self._practice_writes:
+            raise RetroArchError("Practice writes are disabled")
+        if (len(before) != len(after) or not 1 <= len(after) <= self._MEMORY_CHUNK_SIZE
+                or not 0 <= address <= 0xFFFF or address + len(after) > 0x10000):
+            raise ValueError("Practice writes require equal-sized expected and replacement bytes in NES memory")
+        if status.state not in {"PAUSED", "PLAYING"} or not status.content_crc32:
+            raise RetroArchError("The writable RetroArch session is unverified")
+        with self._lock:
+            if self.get_status() != status or self.read_memory(address, len(before)) != before:
+                raise RetroArchError("RetroArch mode, content, or target bytes changed before the write")
+            response = self._request(f"WRITE_CORE_MEMORY {address:x} {after.hex(' ')}").strip().split(maxsplit=3)
+            if response[:2] == ["WRITE_CORE_MEMORY", f"{address:x}"] and len(response) == 3:
+                count = response[2]
+                if count.isascii() and count.isdecimal() and 0 <= int(count) < len(after):
+                    raise PartialMemoryWrite(address, int(count), len(after))
+            if response != ["WRITE_CORE_MEMORY", f"{address:x}", str(len(after))]:
+                raise RetroArchError(f"RetroArch did not confirm the write at ${address:04X}: {' '.join(response)}")
+            if self.get_status() != status or self.read_memory(address, len(after)) != after:
+                raise RetroArchError(f"Could not verify the write at ${address:04X}; data may have changed")
 
     def read_memory(self, address: int, size: int) -> bytes:
         if address < 0 or not 1 <= size <= 4096:

@@ -75,10 +75,14 @@ class ControllerMetrics:
 
 
 class SnapshotCadence:
-    def __init__(self, interval_seconds: float = 0.25) -> None:
+    def __init__(self, interval_seconds: float = 0.25, *, refresh_paused: bool = False) -> None:
         self.interval_seconds = interval_seconds
+        self._refresh_paused = refresh_paused
         self._content_key: tuple[str, str, str] | None = None
         self._last_snapshot_at = 0.0
+
+    def reset(self) -> None:
+        self._content_key = None
 
     def should_snapshot(self, status: RetroArchStatus, now: float) -> bool:
         if status.state not in {"PLAYING", "PAUSED"}:
@@ -89,7 +93,8 @@ class SnapshotCadence:
             self._content_key = content_key
             self._last_snapshot_at = now
             return True
-        if status.state == "PAUSED" or now - self._last_snapshot_at < self.interval_seconds:
+        if (status.state == "PAUSED" and not self._refresh_paused
+                or now - self._last_snapshot_at < self.interval_seconds):
             return False
         self._last_snapshot_at = now
         return True
@@ -171,6 +176,8 @@ class OverlayController:
             status = self._client.get_status()
         except (OSError, RetroArchError, ValueError) as error:
             LOGGER.warning("RetroArch status request failed: %s", error)
+            self._set_active_adapter(None, None)
+            self._cadence.reset()
             return OverlayDiagnostic(
                 DiagnosticCode.CONNECTION_FAILED,
                 "Not connected",
@@ -240,6 +247,8 @@ class OverlayController:
                 current_status = self._client.get_status()
             except (OSError, RetroArchError, ValueError) as error:
                 LOGGER.warning("Snapshot verification failed: %s", error)
+                self._set_active_adapter(None, None)
+                self._cadence.reset()
                 return OverlayDiagnostic(
                     DiagnosticCode.CONNECTION_FAILED,
                     "Connection interrupted",
@@ -250,6 +259,8 @@ class OverlayController:
                 or _content_key(current_status) != _content_key(status)
             ):
                 LOGGER.info("Discarded snapshot because active content changed")
+                self._set_active_adapter(None, None)
+                self._cadence.reset()
                 return OverlayDiagnostic(
                     DiagnosticCode.STALE_SNAPSHOT,
                     "Game changed",

@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, QTimer, Qt
 from PySide6.QtGui import (
     QColor,
     QHideEvent,
+    QImage,
     QMouseEvent,
     QPainter,
     QPainterPath,
@@ -45,6 +47,16 @@ from ...core.models import (
     MapRegion,
     MapWaypoint,
 )
+
+_IMAGE_WORKERS = ThreadPoolExecutor(max_workers=2, thread_name_prefix="atlas-image")
+
+
+def _read_map_image(layer: MapLayer) -> QImage:
+    path = layer.image_loader() if layer.image_loader is not None else layer.image_path
+    image = QImage(str(path))
+    if image.isNull():
+        raise ValueError(f"Map image could not be loaded: {path}")
+    return image
 
 
 MARKER_STYLES = {
@@ -136,15 +148,20 @@ class QtMapImageCache:
         return tuple(self._entries)
 
     def load(self, layer: MapLayer) -> QPixmap:
-        cached = self._entries.pop(layer.key, None)
+        cached = self.get(layer.key)
         if cached is not None:
-            self._entries[layer.key] = cached
             return cached
-        path = layer.image_loader() if layer.image_loader is not None else layer.image_path
-        pixmap = QPixmap(str(path))
-        if pixmap.isNull():
-            raise ValueError(f"Map image could not be loaded: {path}")
-        self._entries[layer.key] = pixmap
+        return self.store(layer.key, QPixmap.fromImage(_read_map_image(layer)))
+
+    def get(self, key: str) -> QPixmap | None:
+        cached = self._entries.pop(key, None)
+        if cached is not None:
+            self._entries[key] = cached
+        return cached
+
+    def store(self, key: str, pixmap: QPixmap) -> QPixmap:
+        self._entries[key] = pixmap
+        self._entries.move_to_end(key)
         while len(self._entries) > self.maximum_entries:
             self._entries.popitem(last=False)
         return pixmap
@@ -201,6 +218,11 @@ class QtMapView(QGraphicsView):
         self._overlays: dict[str, tuple[MapWaypoint, ...]] = {}
         self._overlay_signature: tuple[MapOverlay, ...] = ()
         self._pixmap: QPixmap | None = None
+        self._image_jobs: dict[str, tuple[MapLayer, Future[QImage]]] = {}
+        self._image_errors: dict[str, tuple[MapLayer, str]] = {}
+        self._image_timer = QTimer(self)
+        self._image_timer.setInterval(30)
+        self._image_timer.timeout.connect(self._collect_map_images)
         self._waypoint_sprites: OrderedDict[str, QPixmap] = OrderedDict()
         self._image_items: list[QGraphicsPixmapItem] = []
         self._static_items: list[QGraphicsItem] = []
@@ -585,10 +607,47 @@ class QtMapView(QGraphicsView):
         self._apply_item_visibility()
         super().hideEvent(event)
 
+    def _image_layer(self) -> MapLayer:
+        layer = self.current_layer
+        return next((variant for variant in layer.image_variants if variant.title == self._image_view), layer)
+
+    def _map_pixmap(self, layer: MapLayer) -> QPixmap | None:
+        if not layer.background_image:
+            return self._image_cache.load(layer)
+        cached = self._image_cache.get(layer.key)
+        if cached is not None:
+            return cached
+        failed = self._image_errors.get(layer.key)
+        if failed is not None and failed[0] == layer:
+            return None
+        pending = self._image_jobs.get(layer.key)
+        if pending is None or pending[0] != layer:
+            self._image_jobs[layer.key] = (layer, _IMAGE_WORKERS.submit(_read_map_image, layer))
+            self._image_timer.start()
+        return None
+
+    def _collect_map_images(self) -> None:
+        refresh = False
+        for key, (layer, future) in tuple(self._image_jobs.items()):
+            if not future.done():
+                continue
+            del self._image_jobs[key]
+            if layer != self._image_layer():
+                continue
+            try:
+                self._image_cache.store(key, QPixmap.fromImage(future.result()))
+            except (OSError, ValueError, IndexError, RuntimeError) as error:
+                self._image_errors[key] = (layer, str(error))
+            refresh = True
+        if not self._image_jobs:
+            self._image_timer.stop()
+        if refresh:
+            self._rebuild_scene()
+
     def _rebuild_scene(self) -> None:
-        layer = self.layers[self._layer_key]
-        image_layer = next((variant for variant in layer.image_variants if variant.title == self._image_view), layer)
-        self._pixmap = self._image_cache.load(image_layer)
+        layer = self.current_layer
+        image_layer = self._image_layer()
+        self._pixmap = self._map_pixmap(image_layer)
         self._map_scene.clear()
         self._image_items = []
         self._static_items = []
@@ -600,6 +659,13 @@ class QtMapView(QGraphicsView):
         self._path_items = []
         self._path_increment_items = []
         self._path_snapshot = ()
+        if self._pixmap is None:
+            error = self._image_errors.get(image_layer.key)
+            message = f"Map unavailable: {error[1]}" if error is not None and error[0] == image_layer else "Rendering map..."
+            item = self._map_scene.addSimpleText(message)
+            item.setBrush(QColor("#ffffff"))
+            self._map_scene.setSceneRect(item.boundingRect().adjusted(-10, -10, 10, 10))
+            return
         width = self._pixmap.width()
         height = self._pixmap.height()
         for offset_x, offset_y in _tile_offsets(layer, width, height):

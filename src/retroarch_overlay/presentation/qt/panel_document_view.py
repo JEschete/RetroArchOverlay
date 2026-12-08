@@ -438,7 +438,8 @@ class PanelSectionWidget(QFrame):
                 label.setWordWrap(True)
                 spin = QSpinBox(host)
                 spin.setFixedWidth(140)
-                spin.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
+                # Keep the step buttons: with the themed QSpinBox border and padding, NoButtons makes
+                # Qt's style sheet engine size the inner text field 1 px wide, so the value vanishes.
                 spin.setKeyboardTracking(False)
                 spin.setGroupSeparatorShown(True)
                 label.setBuddy(spin)

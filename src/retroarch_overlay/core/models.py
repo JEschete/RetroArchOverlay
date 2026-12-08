@@ -206,6 +206,7 @@ class MapLayer:
     # Generated per visit (a random dungeon floor): the hero trail restarts
     # whenever image_path changes and is never saved between sessions.
     procedural: bool = False
+    background_image: bool = False
 
 
 @dataclass(frozen=True, slots=True)

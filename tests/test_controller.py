@@ -10,6 +10,7 @@ from retroarch_overlay.app.controller import (
     SnapshotCadence,
 )
 from retroarch_overlay.models import OverlaySnapshot, RetroArchStatus
+from retroarch_overlay.retroarch import RetroArchError
 
 
 class OverlayControllerTests(unittest.TestCase):
@@ -104,6 +105,22 @@ class OverlayControllerTests(unittest.TestCase):
 
         self.assertIsInstance(result, OverlayDiagnostic)
         self.assertEqual(result.code, DiagnosticCode.CONNECTION_FAILED)
+
+    def test_reconnect_to_same_title_reactivates_adapter(self) -> None:
+        status = RetroArchStatus("PLAYING", "core", "Game", "12345678")
+        client = Mock()
+        client.get_status.side_effect = (status, RetroArchError("offline"), status)
+        adapter = Mock()
+        adapter.snapshot.return_value = OverlaySnapshot("Game", "Location", ())
+        registry = Mock()
+        registry.find.return_value = adapter
+        controller = OverlayController(client, registry, verify_content_after_snapshot=False)
+        controller.poll_once(10.0)
+        controller.poll_once(10.05)
+        controller.poll_once(10.10)
+        self.assertEqual(adapter.deactivate.call_count, 1)
+        self.assertEqual(adapter.activate.call_count, 2)
+        self.assertEqual(adapter.snapshot.call_count, 2)
 
     def test_runs_capture_hook_between_full_snapshots(self) -> None:
         status = RetroArchStatus("PLAYING", "core", "Game", "12345678")

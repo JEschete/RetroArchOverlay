@@ -454,6 +454,44 @@ def test_dragging_managed_overlay_undocks_and_preserves_manual_geometry(
     assert provider.placements[-1] == (42, ScreenRect(95, 70, 1605, 990))
 
 
+def test_manual_layout_survives_a_restart_until_settings_are_saved(
+    qtbot,
+    tmp_path: Path,
+) -> None:
+    settings = LocalPluginSettings(tmp_path / "local_settings.json")
+    settings.save_layout_profile(LayoutProfile(mode="auto"))
+    snapshot = replace(_snapshot(), display_spec=GameDisplaySpec("nes", 256, 240))
+
+    def launch() -> tuple[QtOverlayWindow, QtResponsiveLayoutManager]:
+        manager = QtResponsiveLayoutManager(
+            settings.layout_profile(), GeometryProvider(_window_geometry(resizable=True))
+        )
+        controller = StubController()
+        controller.content_key = ("core", "game", "crc")
+        controller.last_status = RetroArchStatus("PLAYING", "core", "game", "crc")
+        window = QtOverlayWindow(controller, settings=settings, layout_manager=manager)
+        qtbot.addWidget(window)
+        window.show()
+        window.render_event(snapshot)
+        return window, manager
+
+    window, manager = launch()
+    assert manager.current is not None  # first launch docks automatically
+    window.header.drag_started.emit()
+    window.move(80, 90)
+    window.close()
+    assert LocalPluginSettings(settings.path).manual_layout()
+
+    window, manager = launch()
+    assert window._manual_layout_override and manager.current is None
+    assert window.frameGeometry().topLeft().x() == 80
+
+    window._save_overlay_settings(LayoutProfile(mode="auto"), "dark", 1.0)
+    assert not LocalPluginSettings(settings.path).manual_layout()
+    assert manager.current is not None  # back to the automatic layout
+    window.close()
+
+
 def test_dual_strip_layout_renders_compact_secondary_window(qtbot) -> None:
     provider = GeometryProvider(_window_geometry(resizable=False))
     manager = QtResponsiveLayoutManager(LayoutProfile(mode="dual-strips"), provider)

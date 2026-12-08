@@ -46,6 +46,8 @@ def test_number_input_is_keyed_preserves_typing_and_contains_callback_errors(qtb
     spin = view.findChild(QSpinBox, "simulations")
     qtbot.waitUntil(spin.isVisible)
     assert spin.value() == 100 and spin.accessibleName() == "Simulations"
+    # The value must have room to show: the themed box once clipped its text field to 1 px.
+    assert spin.lineEdit().width() > spin.fontMetrics().horizontalAdvance("100,000")
     spin.setValue(250)
     command.assert_called_once_with(250)
     section = replace(section, inputs=(replace(field, value=250),))

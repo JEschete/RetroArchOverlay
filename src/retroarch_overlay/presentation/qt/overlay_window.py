@@ -92,6 +92,10 @@ class OverlaySettings(WindowStateSettings, Protocol):
 
     def layout_profile(self) -> LayoutProfile: ...
 
+    def manual_layout(self) -> bool: ...
+
+    def save_manual_layout(self, manual: bool) -> None: ...
+
     def map_view_state(self, key: str) -> dict[str, object]: ...
 
     def save_map_view_state(self, key: str, state: dict[str, object]) -> None: ...
@@ -284,6 +288,8 @@ class QtOverlayWindow(QMainWindow):
         self._minimap_shortcut.activated.connect(self._show_minimap)
         if settings is not None:
             restore_window_geometry(self, settings)
+            # A window the user placed by hand stays where they put it on the next launch.
+            self._manual_layout_override = settings.manual_layout()
         self._unmanaged_geometry = _widget_rect(self)
         self._applying_layout_geometry = False
 
@@ -546,7 +552,8 @@ class QtOverlayWindow(QMainWindow):
                 game,
                 hidden_modules if game else None,
             )
-        self._manual_layout_override = False
+        self._manual_layout_override = False  # saving settings hands the layout back to the chosen mode
+        self._store_manual_layout(False)
         self._layout_manager.deactivate()
         self._layout_manager.profile = profile
         self._overlay_opacity = opacity
@@ -617,7 +624,16 @@ class QtOverlayWindow(QMainWindow):
             return
         self._layout_manager.deactivate()
         self._manual_layout_override = True
+        self._store_manual_layout(True)
         self._hide_secondary_window()
+
+    def _store_manual_layout(self, manual: bool) -> None:
+        if self._settings is None:
+            return
+        try:
+            self._settings.save_manual_layout(manual)
+        except (OSError, ValueError) as error:
+            LOGGER.warning("Unable to save the overlay layout choice: %s", error)
 
     def _toggle_collapsed(self) -> None:
         self._collapsed = not self._collapsed

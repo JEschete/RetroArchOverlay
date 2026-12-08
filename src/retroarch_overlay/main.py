@@ -33,7 +33,7 @@ def default_retroarch_config() -> Path:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Read-only RetroArch information overlay")
+    parser = argparse.ArgumentParser(description="RetroArch information overlay")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", default=55355, type=int)
     parser.add_argument("--retroarch-timeout", default=0.4, type=float)
@@ -49,6 +49,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--rom-path", action="append", type=Path)
     parser.add_argument("--retroarch-config", type=Path, default=default_retroarch_config())
     parser.add_argument("--reset-ra-key", action="store_true")
+    parser.add_argument("--ff2-practice-writes", action=argparse.BooleanOptionalAction, default=True,
+                        help="Allow verified local FF2 writes (enabled by default; RetroArch may pause Hardcore)")
     return parser
 
 
@@ -94,7 +96,6 @@ def main() -> int:
         raise ValueError("RetroArch timeout must be positive")
     if args.snapshot_interval <= 0:
         raise ValueError("Snapshot interval must be positive")
-    client = RetroArchClient(args.host, args.port, args.retroarch_timeout)
     rom_roots = tuple(args.rom_root or (Path.home() / "Roms",))
     if args.reset_ra_key:
         clear_ra_api_key(args.retroarch_config)
@@ -103,6 +104,9 @@ def main() -> int:
     )
     plugin_roots = tuple(args.plugin_dir or (Path(__file__).resolve().parents[2] / "plugins",))
     discovery = discover_plugin_repositories(plugin_roots)
+    practice = (args.ff2_practice_writes and args.host == "127.0.0.1"
+                and any(repository.manifest.slug == "ff2_nes" for repository in discovery.repositories))
+    client = RetroArchClient(args.host, args.port, args.retroarch_timeout, practice_writes=practice)
     for error in discovery.errors:
         logger.warning("Plugin unavailable at %s: %s", error.path, error.message)
         print(f"Plugin unavailable at {error.path}: {error.message}", file=sys.stderr)
@@ -133,6 +137,7 @@ def main() -> int:
                         ("rom_path", plugin_rom_paths[repository.manifest.plugin_id]),
                         ("save_path", plugin_save_paths[repository.manifest.plugin_id]),
                         ("diagnostics", plugin_diagnostics[repository.manifest.plugin_id]),
+                        ("allow_ff2_writes", True if practice and repository.manifest.slug == "ff2_nes" else None),
                     )
                     if value is not None
                 },
@@ -159,7 +164,8 @@ def main() -> int:
     controller = OverlayController(
         client,
         registry,
-        cadence=SnapshotCadence(args.snapshot_interval),
+        cadence=(SnapshotCadence(args.snapshot_interval, refresh_paused=True)
+                 if practice else SnapshotCadence(args.snapshot_interval)),
     )
     return run_qt_overlay(
         controller,

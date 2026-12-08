@@ -342,6 +342,15 @@ class MapViewStateTests(unittest.TestCase):
 
             self.assertEqual(LocalPluginSettings(path).map_view_state("map"), {})
 
+    def test_manual_layout_choice_round_trips(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "local_settings.json"
+            self.assertFalse(LocalPluginSettings(path).manual_layout())
+            LocalPluginSettings(path).save_manual_layout(True)
+            self.assertTrue(LocalPluginSettings(path).manual_layout())
+            LocalPluginSettings(path).save_manual_layout(False)
+            self.assertFalse(LocalPluginSettings(path).manual_layout())
+
 
 if __name__ == "__main__":
     unittest.main()

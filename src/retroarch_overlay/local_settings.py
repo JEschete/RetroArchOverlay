@@ -87,6 +87,17 @@ class LocalPluginSettings:
         }
         self._write(document)
 
+    def manual_layout(self) -> bool:
+        """True once the overlay was dragged or resized out of its managed layout."""
+        return _boolean(self._document().get("manual_layout"), False)
+
+    def save_manual_layout(self, manual: bool) -> None:
+        document = self._document()
+        if document.get("manual_layout") == manual:
+            return
+        document["manual_layout"] = manual
+        self._write(document)
+
     def save_overlay_preferences(
         self,
         profile: LayoutProfile,

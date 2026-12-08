@@ -26,6 +26,34 @@ class StubRetroArchClient(RetroArchClient):
 
 
 class ResponseParsingTests(unittest.TestCase):
+    def test_practice_writes_verify_content_and_target_before_sending(self) -> None:
+        class PracticeClient(RetroArchClient):
+            def __init__(self) -> None:
+                super().__init__(practice_writes=True)
+                self.status = RetroArchStatus("PAUSED", "nes", "Game", "12345678")
+                self.memory = b"\x40"
+                self.writes: list[str] = []
+
+            def get_status(self) -> RetroArchStatus:
+                return self.status
+
+            def read_memory(self, address: int, size: int) -> bytes:
+                return self.memory
+
+            def _request(self, command: str) -> str:
+                self.writes.append(command)
+                self.memory = b"\x60"
+                return "WRITE_CORE_MEMORY 6108 1"
+
+        client = PracticeClient()
+        with self.assertRaises(RetroArchError):
+            client.compare_and_write(0x6108, b"\x41", b"\x60", client.status)
+        with self.assertRaises(RetroArchError):
+            client.compare_and_write(0x6108, b"\x40", b"\x60", RetroArchStatus("PAUSED", "nes", "Other", "12345678"))
+        self.assertEqual(client.writes, [])
+        client.compare_and_write(0x6108, b"\x40", b"\x60", client.status)
+        self.assertEqual(client.writes, ["WRITE_CORE_MEMORY 6108 60"])
+
     def test_parses_playing_status(self) -> None:
         status = parse_status_response("GET_STATUS PLAYING mGBA,Pokemon Emerald.gba\n")
         self.assertEqual(status.state, "PLAYING")
