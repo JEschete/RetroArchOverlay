@@ -65,7 +65,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                     violations.append(f"{path.relative_to(PROJECT_ROOT)} imports {module}")
         self.assertEqual(violations, [])
         self.assertFalse((SOURCE_ROOT / "ui.py").exists())
-        self.assertFalse((SOURCE_ROOT / "presentation" / "tk").exists())
+        # Only source counts: a stale, git-ignored __pycache__ can outlive the removed package.
+        self.assertEqual(list((SOURCE_ROOT / "presentation" / "tk").rglob("*.py")), [])
 
     def test_core_production_source_contains_no_dragon_plugin_knowledge(self) -> None:
         violations = []
@@ -132,6 +133,17 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 for module, _ in imported_modules(path):
                     if module.partition(".")[0] in FORBIDDEN_GAME_IMPORTS:
                         violations.append(f"{path.relative_to(PROJECT_ROOT)} imports {module}")
+        self.assertEqual(violations, [])
+
+    def test_plugin_game_code_reaches_the_emulator_process_through_the_host(self) -> None:
+        # Win32 process access lives in retroarch_overlay.process_memory, shared by every plugin.
+        violations = []
+        for path in PLUGIN_ROOT.glob("*/game/**/*.py"):
+            if "tests" in path.parts:
+                continue
+            for module, _ in imported_modules(path):
+                if module.partition(".")[0] == "ctypes":
+                    violations.append(f"{path.relative_to(PROJECT_ROOT)} imports {module}")
         self.assertEqual(violations, [])
 
     def test_adapters_use_core_ra_model_instead_of_compatibility_facade(self) -> None:

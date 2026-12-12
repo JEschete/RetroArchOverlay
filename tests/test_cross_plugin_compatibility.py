@@ -27,15 +27,20 @@ from retroarch_overlay.presentation.qt import PanelDocumentView
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_ROOT = PROJECT_ROOT / "plugins"
-EXPECTED_SLUGS = {
-    "dragonquest5",
-    "dragonwarrior3",
-    "dragonwarrior4",
-    "pokeemerald",
-    "pokered",
-    "vagrantstory",
-}
+MANIFEST_DIRECTORIES = tuple(
+    sorted(path.parent for path in PLUGIN_ROOT.glob("*/plugin.toml"))
+)
+# One content name per plugin that only that plugin claims. A new plugin needs an entry here.
 STATUS_BY_SLUG = {
+    "ff1_nes": RetroArchStatus(
+        "PLAYING", "mesen", "Final Fantasy (USA).nes"
+    ),
+    "ff2_nes": RetroArchStatus(
+        "PLAYING", "mesen", "Final Fantasy II (Japan) (En) (v1.6) (Chaos Rush).nes"
+    ),
+    "pokesoulsilver": RetroArchStatus(
+        "PLAYING", "melonds", "Pokemon - SoulSilver Version (USA).nds"
+    ),
     "dragonquest5": RetroArchStatus(
         "PLAYING", "super_nes", "Dragon Quest V"
     ),
@@ -51,16 +56,18 @@ STATUS_BY_SLUG = {
     "pokered": RetroArchStatus(
         "PLAYING", "gambatte", "Pokemon Red"
     ),
-    "vagrantstory": RetroArchStatus(
-        "PLAYING", "swanstation", "Vagrant Story"
-    ),
 }
 
 
 def _discover_real_plugins():
     result = discover_plugin_repositories((PLUGIN_ROOT,))
     assert result.errors == ()
-    assert {value.manifest.slug for value in result.repositories} == EXPECTED_SLUGS
+    # Every plugin folder with a manifest is discovered, and each has a status to select it by.
+    assert sorted(value.repository_root for value in result.repositories) == [
+        path.resolve() for path in MANIFEST_DIRECTORIES
+    ]
+    slugs = {value.manifest.slug for value in result.repositories}
+    assert not slugs - STATUS_BY_SLUG.keys(), "add a RetroArchStatus to STATUS_BY_SLUG for each new plugin"
     return result.repositories
 
 
@@ -100,7 +107,7 @@ def test_all_catalog_plugins_load_in_isolated_namespaces_and_state_roots(
     modules = [type(adapter).__module__.split(".", 1)[0] for _, _, adapter in loaded]
     state_roots = [wrapper._context.state_directory for _, wrapper, _ in loaded]
     assert len(modules) == len(set(modules)) == len(loaded)
-    assert len(loaded) >= len(EXPECTED_SLUGS) - 1
+    assert len(loaded) >= len(repositories) - 1  # Dragon Quest V needs a ROM that may be absent
     assert all(module.startswith("_retroarch_overlay_plugin_") for module in modules)
     assert len(state_roots) == len(set(state_roots)) == len(loaded)
     assert all(
@@ -385,7 +392,9 @@ def test_unsupported_plugin_api_is_reported_without_hiding_real_catalog(
 
     result = discover_plugin_repositories((PLUGIN_ROOT, root))
 
-    assert {value.manifest.slug for value in result.repositories} == EXPECTED_SLUGS
+    assert {value.manifest.slug for value in result.repositories} == {
+        value.manifest.slug for value in _discover_real_plugins()
+    }
     assert len(result.errors) == 1
     assert "unsupported api_version 99" in result.errors[0].message
 

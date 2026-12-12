@@ -10,6 +10,7 @@ from types import ModuleType
 from ..core.contracts import GameAdapter, GameContext
 from ..core.errors import GameUnavailableError
 from ..core.models import OverlaySnapshot, RetroArchStatus
+from ..plugin_logging import configure_plugin_log
 from .plugin_discovery import DiscoveredPluginRepository
 
 
@@ -75,6 +76,13 @@ class RepositoryAdapter:
         if self._adapter is not None:
             return self._adapter
         manifest = self._repository.manifest
+        settings = self._context.settings or {}
+        configure_plugin_log(
+            plugin_package_name(manifest.plugin_id, self._repository.repository_root),
+            self._context.state_directory,
+            f"{manifest.slug}.log",
+            diagnostics=settings.get("diagnostics") is True,
+        )
         try:
             _preflight_sources(self._repository)
             module = _load_plugin_module(
@@ -99,11 +107,16 @@ class RepositoryAdapter:
             raise GameUnavailableError(f"{manifest.display_name}: {error}") from error
 
 
+def plugin_package_name(plugin_id: str, repository_root: Path) -> str:
+    """The synthetic package a plugin is imported under; also its modules' logger root."""
+    identity = hashlib.sha256(str(repository_root.resolve()).encode("utf-8")).hexdigest()[:12]
+    safe_id = re.sub(r"[^a-z0-9_]", "_", plugin_id.casefold())
+    return f"_retroarch_overlay_plugin_{safe_id}_{identity}"
+
+
 def _load_plugin_module(plugin_id: str, repository_root: Path, entry: Path) -> ModuleType:
     root = repository_root.resolve()
-    identity = hashlib.sha256(str(root).encode("utf-8")).hexdigest()[:12]
-    safe_id = re.sub(r"[^a-z0-9_]", "_", plugin_id.casefold())
-    package_name = f"_retroarch_overlay_plugin_{safe_id}_{identity}"
+    package_name = plugin_package_name(plugin_id, root)
     module_name = f"{package_name}.entry"
     existing = sys.modules.get(module_name)
     if existing is not None:

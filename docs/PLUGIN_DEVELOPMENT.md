@@ -151,6 +151,14 @@ An adapter may expose `capture(memory) -> None` for lightweight telemetry that m
 
 Keep this hook narrowly bounded: read only the memory required for transition detection, avoid network or decomp work, collapse identical samples, and persist incrementally outside the repository. The hook runs on the controller thread, so it must return promptly. Full presentation remains owned by `snapshot(memory)`.
 
+### Logging
+
+Use `logging.getLogger(__name__)`. Before importing a plugin, the loader gives its package logger a DEBUG file at `<state directory>/<slug>.log` (rotated at 1 MB, three backups, created on the first record). INFO and above also reach the host's `retroarch-overlay.log`; with the Plugin Manager's Diagnostic logging option, DEBUG does too. `retroarch_overlay.plugin_logging.ChangeLog` logs a keyed value only when it changes, for code that runs on every poll. A plugin that wants fixed logger names, so they also work in its own tests, can call `configure_plugin_log` for its own root name (the FF2 plugin does).
+
+### Writing game memory
+
+RetroArch's network channel is read-only, so plugins that change the game write into the core's memory inside `retroarch.exe` on Windows. Use `retroarch_overlay.process_memory` for this: it finds RetroArch (`retroarch_processes`, or `udp_port_owner` for the process behind the network port), checks the core DLL (`verify_retroarch`), walks and searches memory (`memory_regions`, `search`), and does checked reads and writes. A partial write raises `PartialProcessWrite` with the byte count, so it can be undone. `stable_windows` and `mostly_matches` confirm a candidate block against RetroArch's own read. Game code must not import `ctypes` directly. Keep the game knowledge in the plugin: which block, how to recognize it, which writes are allowed. Compare before each write and read back after it.
+
 ## Add a Decomp Later
 
 A plugin can begin without a decomp. Record or install one later without replacing adapter code:
