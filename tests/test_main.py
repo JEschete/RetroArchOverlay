@@ -51,3 +51,34 @@ def test_qt_overlay_starts_window() -> None:
     apply_theme.assert_called_once_with(create.return_value, "dark")
     window_type.assert_called_once_with(controller, opacity=0.8, settings=settings)
     window_type.return_value.start.assert_called_once_with()
+
+
+@pytest.mark.parametrize(("flags", "expected"), (
+    (("--no-ff2-practice-writes",), {"ff3_nes"}),
+    (("--no-ff3-practice-writes",), {"ff2_nes"}),
+    (("--host", "192.0.2.10"), set()),
+))
+def test_ff3_practice_permission_is_local_and_independent(tmp_path, monkeypatch, flags, expected):
+    module = importlib.import_module("retroarch_overlay.main")
+    for slug in ("ff2_nes", "ff3_nes"):
+        root = tmp_path / slug
+        root.mkdir()
+        (root / "plugin.py").touch()
+        (root / "plugin.toml").write_text(
+            f'schema_version = 1\nplugin_id = "org.test.{slug}"\nslug = "{slug}"\n'
+            f'name = "{slug}"\napi_version = 1\nentry = "plugin.py"\n')
+    monkeypatch.setattr(sys, "argv", ["overlay", "--plugin-dir", str(tmp_path), *flags])
+    monkeypatch.setattr(module, "configure_logging", Mock())
+    monkeypatch.setattr(module, "get_ra_api_key", Mock(return_value=""))
+    run = Mock(return_value=0)
+    monkeypatch.setattr(module, "run_qt_overlay", run)
+    wrapped = Mock(wraps=module.RepositoryAdapter)
+    monkeypatch.setattr(module, "RepositoryAdapter", wrapped)
+    assert module.main() == 0
+    for invocation in wrapped.call_args_list:
+        repo, context = invocation.args
+        slug = repo.manifest.slug
+        allowed = {key for key, value in context.settings.items() if key.endswith("_writes") and value}
+        assert allowed == ({f"allow_{slug[:3]}_writes"} if slug in expected else set())
+    assert len(wrapped.call_args_list) == 2
+    assert run.call_args.args[0]._client.practice_writes is bool(expected)
