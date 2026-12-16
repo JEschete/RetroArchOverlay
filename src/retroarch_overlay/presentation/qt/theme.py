@@ -135,6 +135,38 @@ def qt_style_sheet(preference: str) -> str:
         QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QSpinBox:focus {{
             border-color: {colors['accent']};
         }}
+        QScrollBar:vertical {{
+            background: {colors['surface']};
+            width: 18px;
+            margin: 0;
+        }}
+        QScrollBar:horizontal {{
+            background: {colors['surface']};
+            height: 18px;
+            margin: 0;
+        }}
+        QScrollBar::handle:vertical {{
+            background: {colors['muted']};
+            min-height: 48px;
+            margin: 3px;
+            border-radius: 6px;
+        }}
+        QScrollBar::handle:horizontal {{
+            background: {colors['muted']};
+            min-width: 48px;
+            margin: 3px;
+            border-radius: 6px;
+        }}
+        QScrollBar::handle:hover, QScrollBar::handle:pressed {{
+            background: {colors['accent']};
+        }}
+        QScrollBar::add-line, QScrollBar::sub-line {{
+            width: 0;
+            height: 0;
+        }}
+        QScrollBar::add-page, QScrollBar::sub-page {{
+            background: none;
+        }}
         QToolTip {{
             background: {colors['surface']};
             color: {colors['foreground']};
