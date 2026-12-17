@@ -54,23 +54,35 @@ class BackgroundRAProgressProvider:
         self._loader = loader
         self._clock = clock
         self._progress: dict[int, _LiveRAProgress] = {}
+        self._checked: dict[int, float] = {}
+        self._loading: set[int] = set()
         self._lock = threading.Lock()
 
     def __call__(self, game_id: int) -> RAProgress:
+        # Unlocks earned while the game runs must reach the plugins, so progress older than the TTL is fetched
+        # again in the background while the last known value keeps being served.
         with self._lock:
-            existing = self._progress.get(game_id)
-            if existing is not None:
-                return cast(RAProgress, existing)
-            cached, fresh = self._read_cache(game_id)
-            initial = cached or RAProgress("", frozenset(), "Loading RetroAchievements progress...")
-            live = _LiveRAProgress(initial)
-            self._progress[game_id] = live
-            if not fresh:
+            live = self._progress.get(game_id)
+            if live is None:
+                cached, checked = self._read_cache(game_id)
+                live = _LiveRAProgress(cached or RAProgress("", frozenset(), "Loading RetroAchievements progress..."))
+                self._progress[game_id] = live
+                self._checked[game_id] = checked
+            stale = self._clock() - self._checked[game_id] > self._cache_ttl_seconds
+            if stale and game_id not in self._loading:
+                self._loading.add(game_id)
                 threading.Thread(target=self._refresh, args=(game_id, live), daemon=True).start()
             return cast(RAProgress, live)
 
     def _refresh(self, game_id: int, live: _LiveRAProgress) -> None:
-        progress = self._loader(self._config_path, game_id, self._api_key)
+        try:
+            progress = self._loader(self._config_path, game_id, self._api_key)
+        finally:
+            with self._lock:
+                self._loading.discard(game_id)
+                self._checked[game_id] = self._clock()
+        if progress.message and not live.message:
+            return  # a failed recheck keeps the progress already shown
         live.update(progress)
         self._write_cache(game_id, progress)
 
@@ -79,7 +91,8 @@ class BackgroundRAProgressProvider:
         identity = hashlib.sha256(username.casefold().encode("utf-8")).hexdigest()[:12]
         return self._cache_dir / f"progress-{identity}-{game_id}.json"
 
-    def _read_cache(self, game_id: int) -> tuple[RAProgress | None, bool]:
+    def _read_cache(self, game_id: int) -> tuple[RAProgress | None, float]:
+        """The cached progress and when it was written, or (None, -inf) when there is none."""
         path = self._cache_path(game_id)
         try:
             document = json.loads(path.read_text(encoding="utf-8"))
@@ -88,9 +101,9 @@ class BackgroundRAProgressProvider:
                 frozenset(int(value) for value in document["unlocked_ids"]),
                 str(document.get("message", "")),
             )
-            return progress, self._clock() - path.stat().st_mtime <= self._cache_ttl_seconds
+            return progress, path.stat().st_mtime
         except (KeyError, OSError, TypeError, ValueError):
-            return None, False
+            return None, float("-inf")
 
     def _write_cache(self, game_id: int, progress: RAProgress) -> None:
         try:

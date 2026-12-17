@@ -580,6 +580,29 @@ def test_map_tools_record_hidden_path_and_open_map_and_minimap(
     }
 
 
+def test_map_icon_size_is_shared_between_full_map_and_minimap(
+    qtbot,
+    tmp_path: Path,
+) -> None:
+    settings = LocalPluginSettings(tmp_path / "local_settings.json")
+    controller = StubController()
+    controller.content_key = ("core", "game", "crc")
+    window = QtOverlayWindow(controller, settings=settings)
+    qtbot.addWidget(window)
+    window.show()
+    window.render_event(_map_snapshot(tmp_path))
+    window._map_shortcut.activated.emit()
+    window._minimap_shortcut.activated.emit()
+    assert window._map_window is not None and window._minimap_window is not None
+
+    window._map_window.icon_slider.setValue(200)
+
+    assert window._minimap_window.map_view.icon_scale == 2.0
+    assert window._minimap_window.icon_slider.value() == 200
+    assert LocalPluginSettings(settings.path).map_icon_scale() == 2.0
+    window.close()
+
+
 def test_procedural_layer_trail_restarts_per_image_and_is_never_saved(
     qtbot,
     tmp_path: Path,

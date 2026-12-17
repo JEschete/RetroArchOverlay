@@ -52,15 +52,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--ff2-practice-writes", action=argparse.BooleanOptionalAction, default=True,
                         help="Allow verified local FF2 writes (enabled by default; RetroArch may pause Hardcore)")
     parser.add_argument("--ff3-practice-writes", action=argparse.BooleanOptionalAction, default=True,
-<<<<<<< Updated upstream
                         help="Allow local rate changes in FF3 practice IPS sessions, never the ordinary game")
-=======
-<<<<<<< HEAD
-                        help="Allow verified local FF3 reward-rate writes into the Mesen core (enabled by default)")
-=======
-                        help="Allow local rate changes in FF3 practice IPS sessions, never the ordinary game")
->>>>>>> 453c01a09b586b279dfb3a10059ca11e484cefdd
->>>>>>> Stashed changes
     return parser
 
 
@@ -114,25 +106,11 @@ def main() -> int:
     )
     plugin_roots = tuple(args.plugin_dir or (Path(__file__).resolve().parents[2] / "plugins",))
     discovery = discover_plugin_repositories(plugin_roots)
-<<<<<<< Updated upstream
-=======
-<<<<<<< HEAD
-    writable = {slug for slug, allowed in (("ff2_nes", args.ff2_practice_writes),
-                                           ("ff3_nes", args.ff3_practice_writes)) if allowed}
-    practice = (args.host == "127.0.0.1"
-                and any(repository.manifest.slug in writable for repository in discovery.repositories))
-    client = RetroArchClient(args.host, args.port, args.retroarch_timeout, practice_writes=practice)
-=======
->>>>>>> Stashed changes
     installed = {repo.manifest.slug for repo in discovery.repositories}
     local = args.host == "127.0.0.1"
     ff2_writes = local and args.ff2_practice_writes and "ff2_nes" in installed
     ff3_writes = local and args.ff3_practice_writes and "ff3_nes" in installed
     client = RetroArchClient(args.host, args.port, args.retroarch_timeout, practice_writes=ff2_writes or ff3_writes)
-<<<<<<< Updated upstream
-=======
->>>>>>> 453c01a09b586b279dfb3a10059ca11e484cefdd
->>>>>>> Stashed changes
     for error in discovery.errors:
         logger.warning("Plugin unavailable at %s: %s", error.path, error.message)
         print(f"Plugin unavailable at {error.path}: {error.message}", file=sys.stderr)
@@ -163,20 +141,8 @@ def main() -> int:
                         ("rom_path", plugin_rom_paths[repository.manifest.plugin_id]),
                         ("save_path", plugin_save_paths[repository.manifest.plugin_id]),
                         ("diagnostics", plugin_diagnostics[repository.manifest.plugin_id]),
-<<<<<<< Updated upstream
                         ("allow_ff2_writes", True if ff2_writes and repository.manifest.slug == "ff2_nes" else None),
                         ("allow_ff3_writes", True if ff3_writes and repository.manifest.slug == "ff3_nes" else None),
-=======
-<<<<<<< HEAD
-                        ("allow_ff2_writes", True if practice and repository.manifest.slug == "ff2_nes"
-                         and "ff2_nes" in writable else None),
-                        ("allow_ff3_writes", True if practice and repository.manifest.slug == "ff3_nes"
-                         and "ff3_nes" in writable else None),
-=======
-                        ("allow_ff2_writes", True if ff2_writes and repository.manifest.slug == "ff2_nes" else None),
-                        ("allow_ff3_writes", True if ff3_writes and repository.manifest.slug == "ff3_nes" else None),
->>>>>>> 453c01a09b586b279dfb3a10059ca11e484cefdd
->>>>>>> Stashed changes
                     )
                     if value is not None
                 },

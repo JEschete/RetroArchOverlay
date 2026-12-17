@@ -47,6 +47,7 @@ from PySide6.QtWidgets import (
 
 from ...app.dashboard import DashboardChoiceControl, DashboardStore
 from ...core.layout import constrain_window_rect
+from ...core.map import MAX_ICON_SCALE, MIN_ICON_SCALE, clamp_icon_scale
 from ...core.models import (
     MapDocument,
     MapLayer,
@@ -950,7 +951,13 @@ class QtDashboardRecordsView(_DashboardWorkspace):
 
 
 class QtDashboardMapDialog(QDialog):
-    def __init__(self, document: MapDocument, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        document: MapDocument,
+        parent: QWidget | None = None,
+        *,
+        icon_scale: float = 1.0,
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle(document.title)
         self.resize(900, 720)
@@ -969,7 +976,7 @@ class QtDashboardMapDialog(QDialog):
         toolbar.addWidget(recenter)
         toolbar.addStretch(1)
         layout.addLayout(toolbar)
-        self.view = QtMapView(document, parent=self)
+        self.view = QtMapView(document, icon_scale=icon_scale, parent=self)
         layout.addWidget(self.view, 1)
 
     def view_recenter(self) -> None:
@@ -1049,6 +1056,16 @@ class QtDashboardMapView(_DashboardWorkspace):
         self.popout_button.setToolTip("Open map in a separate window")
         self.popout_button.setAccessibleName("Open map in a separate window")
         self.popout_button.clicked.connect(self.open_popout)
+        self.icon_size = QSpinBox(self)
+        self.icon_size.setRange(round(MIN_ICON_SCALE * 100), round(MAX_ICON_SCALE * 100))
+        self.icon_size.setSingleStep(10)
+        self.icon_size.setSuffix(" %")
+        self.icon_size.setValue(100)
+        self.icon_size.setAccessibleName("Map icon size")
+        self.icon_size.setToolTip("Map icon size")
+        self.icon_size.valueChanged.connect(self._icon_size_changed)
+        toolbar.addWidget(QLabel("Icons", self))
+        toolbar.addWidget(self.icon_size)
         toolbar.addWidget(zoom_out)
         toolbar.addWidget(zoom_in)
         toolbar.addWidget(self.popout_button)
@@ -1102,6 +1119,9 @@ class QtDashboardMapView(_DashboardWorkspace):
             zoom = int(state.get("zoom", 1))
             if zoom in self.map_view.ZOOM_LEVELS:
                 self.map_view.set_zoom(zoom)
+        icon_scale = state.get("icon_scale")
+        if isinstance(icon_scale, (int, float)) and not isinstance(icon_scale, bool):
+            self.icon_size.setValue(round(clamp_icon_scale(icon_scale) * 100))
         splitter_state = str(state.get("splitter", ""))
         if splitter_state:
             self.splitter.restoreState(
@@ -1111,6 +1131,16 @@ class QtDashboardMapView(_DashboardWorkspace):
     @property
     def feature_count(self) -> int:
         return self.features.count()
+
+    @property
+    def icon_scale(self) -> float:
+        return self.icon_size.value() / 100
+
+    def _icon_size_changed(self, _value: int) -> None:
+        if self.map_view is not None:
+            self.map_view.set_icon_scale(self.icon_scale)
+        if self._popout is not None:
+            self._popout.view.set_icon_scale(self.icon_scale)
 
     def update_document(self, document: dict[str, Any]) -> None:
         self.heading.setText(str(document.get("heading", "Map")))
@@ -1318,7 +1348,9 @@ class QtDashboardMapView(_DashboardWorkspace):
         if self.document is None or self._position is None:
             return
         if self._popout is None:
-            self._popout = QtDashboardMapDialog(self.document, self)
+            self._popout = QtDashboardMapDialog(
+                self.document, self, icon_scale=self.icon_scale
+            )
         kinds = {str(item.get("kind", "point")) for item in self._items.values()}
         self._popout.update_map(self._position, self._overlays, kinds)
         self._popout.show()
@@ -1327,6 +1359,7 @@ class QtDashboardMapView(_DashboardWorkspace):
     def ui_state(self) -> dict[str, Any]:
         return {
             "zoom": self.map_view.zoom if self.map_view is not None else 1,
+            "icon_scale": self.icon_scale,
             "splitter": bytes(self.splitter.saveState().toBase64()).decode("ascii"),
             "layers": dict(sorted(self._kind_visibility.items())),
         }

@@ -39,15 +39,7 @@ STATUS_BY_SLUG = {
         "PLAYING", "mesen", "Final Fantasy II (Japan) (En) (v1.6) (Chaos Rush).nes"
     ),
     "ff3_nes": RetroArchStatus(
-<<<<<<< Updated upstream
         "PLAYING", "mesen", "Final Fantasy III (Japan) (En) (v3.1) (AkIlLa).nes"
-=======
-<<<<<<< HEAD
-        "PLAYING", "mesen", "Final Fantasy III (Japan) [T-En by Ad0220 v1.0].nes"
-=======
-        "PLAYING", "mesen", "Final Fantasy III (Japan) (En) (v3.1) (AkIlLa).nes"
->>>>>>> 453c01a09b586b279dfb3a10059ca11e484cefdd
->>>>>>> Stashed changes
     ),
     "pokesoulsilver": RetroArchStatus(
         "PLAYING", "melonds", "Pokemon - SoulSilver Version (USA).nds"
@@ -66,6 +58,9 @@ STATUS_BY_SLUG = {
     ),
     "pokered": RetroArchStatus(
         "PLAYING", "gambatte", "Pokemon Red"
+    ),
+    "zelda1_nes": RetroArchStatus(
+        "PLAYING", "mesen", "Legend of Zelda, The (USA)"
     ),
 }
 

@@ -1,9 +1,12 @@
+import math
 from typing import TypeVar
 
 from .models import MapDocument, MapLayer, MapPosition, MapWaypoint
 
 
 MIN_MAP_OPACITY = 0.3
+MIN_ICON_SCALE = 0.5
+MAX_ICON_SCALE = 3.0
 Coordinate = TypeVar("Coordinate", int, float)
 
 
@@ -47,6 +50,14 @@ def uses_marker_glyph(waypoint: MapWaypoint) -> bool:
 
 def clamp_opacity(value: float) -> float:
     return max(MIN_MAP_OPACITY, min(1.0, float(value)))
+
+
+def clamp_icon_scale(value: float) -> float:
+    """Marker size multiplier kept within what the map can show; 1.0 is the original size."""
+    value = float(value)
+    if not math.isfinite(value):
+        return 1.0
+    return max(MIN_ICON_SCALE, min(MAX_ICON_SCALE, value))
 
 
 def waypoint_source_point(

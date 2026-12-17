@@ -8,7 +8,7 @@ from dataclasses import replace
 from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import QStyle, QWidget
 
-from retroarch_overlay.core.map import map_source_point, waypoint_source_point
+from retroarch_overlay.core.map import MAX_ICON_SCALE, map_source_point, waypoint_source_point
 
 from retroarch_overlay.core.models import (
     MapDocument,
@@ -706,3 +706,47 @@ def test_entity_marker_symbols_are_distinct_and_centered_on_their_icons(
         centered = item.pos() + item.boundingRect().center()
         assert abs(centered.x()) < 0.01
         assert abs(centered.y()) < 0.01
+
+
+def test_icon_scale_resizes_markers_objective_and_player_but_not_regions(
+    qtbot,
+    tmp_path: Path,
+) -> None:
+    layer = MapLayer(
+        "world",
+        "World",
+        "Outside",
+        _image(tmp_path / "world.png"),
+        waypoints=(MapWaypoint(1, 1, "Shop", marker="shop"),),
+        regions=(MapRegion(0, 0, 2, 2, "Enemies", kind="encounters"),),
+    )
+    view = QtMapView(MapDocument("Map", (layer,)), icon_scale=2.0)
+    qtbot.addWidget(view)
+    view.set_overlay_visible("encounters", True)
+    view.update_map(
+        MapPosition("Outside", 0, 1, 1, True),
+        (MapOverlay("world", (MapWaypoint(2, 2, "Goal", kind="objective"),)),),
+    )
+
+    def scales(title: str) -> set[float]:
+        return {
+            item.scale()
+            for item in view.scene().items()
+            if item.toolTip() == title and item.parentItem() is None
+        }
+
+    assert (scales("Shop"), scales("Goal"), scales("Enemies")) == ({2.0}, {2.0}, {1.0})
+    assert {item.scale() for item in view._player_items} == {2.0}
+
+    assert view.set_icon_scale(0.5)
+    assert not view.set_icon_scale(0.5)
+    assert (scales("Shop"), scales("Goal"), scales("Enemies")) == ({0.5}, {0.5}, {1.0})
+    assert {item.scale() for item in view._player_items} == {0.5}
+
+    view.set_icon_scale(99)
+    assert view.icon_scale == MAX_ICON_SCALE
+    view.update_map(
+        MapPosition("Outside", 0, 1, 1, True),
+        (MapOverlay("world", (MapWaypoint(3, 3, "Later", kind="objective"),)),),
+    )
+    assert scales("Later") == {MAX_ICON_SCALE}

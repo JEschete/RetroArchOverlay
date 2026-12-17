@@ -3,6 +3,7 @@ import os
 import tempfile
 from pathlib import Path
 
+from .core.map import clamp_icon_scale
 from .core.models import LayoutProfile, ScreenRect
 from .core.presentation import PanelModule
 
@@ -257,6 +258,18 @@ class LocalPluginSettings:
             values = {}
             document["map_view_states"] = values
         values[key] = state
+        self._write(document)
+
+    def map_icon_scale(self) -> float:
+        """Marker size shared by every map and minimap; 1.0 when never set."""
+        value = self._document().get("map_icon_scale")
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            return 1.0
+        return clamp_icon_scale(value)
+
+    def save_map_icon_scale(self, value: float) -> None:
+        document = self._document()
+        document["map_icon_scale"] = round(clamp_icon_scale(value), 2)
         self._write(document)
 
     def theme(self) -> str:

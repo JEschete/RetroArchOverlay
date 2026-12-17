@@ -4,7 +4,7 @@ import logging
 from collections.abc import Callable
 from typing import Protocol
 
-from PySide6.QtCore import QSignalBlocker, Qt, QUrl
+from PySide6.QtCore import QSignalBlocker, Qt, QUrl, Signal
 from PySide6.QtGui import QCloseEvent, QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ...core.map import clamp_opacity
+from ...core.map import MAX_ICON_SCALE, MIN_ICON_SCALE, clamp_icon_scale, clamp_opacity
 from ...core.models import (
     MapDocument,
     MapOverlay,
@@ -58,8 +58,15 @@ class MapWindowSettings(WindowStateSettings, Protocol):
 
     def save_map_view_state(self, key: str, state: dict[str, object]) -> None: ...
 
+    def map_icon_scale(self) -> float: ...
+
+    def save_map_icon_scale(self, value: float) -> None: ...
+
 
 class QtMapWindow(QWidget):
+    # Emitted when the user resizes the markers, so sibling windows can follow.
+    icon_scale_changed = Signal(float)
+
     def __init__(
         self,
         owner: QWidget,
@@ -146,6 +153,7 @@ class QtMapWindow(QWidget):
             animate_objectives=animate_objectives,
             blink_player=True,
             follow_zoomed=compact,
+            icon_scale=settings.map_icon_scale() if settings is not None else 1.0,
             parent=self,
         )
         overlay_columns = 4
@@ -181,6 +189,22 @@ class QtMapWindow(QWidget):
         self.opacity_label.setBuddy(self.opacity_slider)
         self.opacity_slider.valueChanged.connect(self._opacity_changed)
         overlay_layout.addWidget(self.opacity_slider, settings_row, 3)
+        self.icon_label = QLabel("Icon size", self.overlay_bar)
+        overlay_layout.addWidget(self.icon_label, settings_row + 1, 0)
+        self.icon_slider = QSlider(Qt.Orientation.Horizontal, self.overlay_bar)
+        self.icon_slider.setRange(round(MIN_ICON_SCALE * 100), round(MAX_ICON_SCALE * 100))
+        self.icon_slider.setSingleStep(10)
+        self.icon_slider.setPageStep(25)
+        self.icon_slider.setValue(round(self.map_view.icon_scale * 100))
+        self.icon_slider.setAccessibleName("Map icon size")
+        self.icon_label.setBuddy(self.icon_slider)
+        self.icon_slider.valueChanged.connect(self._icon_scale_changed)
+        overlay_layout.addWidget(self.icon_slider, settings_row + 1, 1, 1, 2)
+        self.icon_value = QLabel(self.overlay_bar)
+        self.icon_value.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.icon_value.setAccessibleDescription("Current map icon size")
+        self._show_icon_value()
+        overlay_layout.addWidget(self.icon_value, settings_row + 1, 3)
         for column in range(overlay_columns):
             overlay_layout.setColumnStretch(column, 1)
         layout.addWidget(self.overlay_bar)
@@ -392,6 +416,33 @@ class QtMapWindow(QWidget):
 
     def _opacity_changed(self, value: int) -> None:
         self.setWindowOpacity(clamp_opacity(value / 100))
+        self._view_changed()
+
+    @property
+    def icon_scale(self) -> float:
+        return self.map_view.icon_scale
+
+    def set_icon_scale(self, scale: float) -> None:
+        """Follow a size chosen in another window; it is neither saved nor announced again."""
+        scale = clamp_icon_scale(scale)
+        self.map_view.set_icon_scale(scale)
+        with QSignalBlocker(self.icon_slider):
+            self.icon_slider.setValue(round(scale * 100))
+        self._show_icon_value()
+
+    def _show_icon_value(self) -> None:
+        self.icon_value.setText(f"{round(self.map_view.icon_scale * 100)}%")
+
+    def _icon_scale_changed(self, value: int) -> None:
+        scale = clamp_icon_scale(value / 100)
+        self.map_view.set_icon_scale(scale)
+        self._show_icon_value()
+        if self._settings is not None:
+            try:
+                self._settings.save_map_icon_scale(scale)
+            except (OSError, ValueError) as error:
+                LOGGER.warning("Unable to save the map icon size: %s", error)
+        self.icon_scale_changed.emit(scale)
         self._view_changed()
 
     def _change_zoom(self, steps: int) -> None:

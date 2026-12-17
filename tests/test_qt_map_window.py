@@ -326,6 +326,34 @@ def test_control_changes_persist_immediately_with_existing_schema(
     window.shutdown()
 
 
+def test_icon_size_slider_saves_globally_and_a_new_window_starts_at_it(
+    qtbot,
+    tmp_path: Path,
+) -> None:
+    settings = LocalPluginSettings(tmp_path / "local_settings.json")
+    owner = QWidget()
+    qtbot.addWidget(owner)
+    window = QtMapWindow(owner, _document(tmp_path), settings=settings)
+    window.show_map()
+
+    with qtbot.waitSignal(window.icon_scale_changed) as emitted:
+        window.icon_slider.setValue(180)
+
+    assert emitted.args == [1.8]
+    assert window.map_view.icon_scale == 1.8
+    assert window.icon_value.text() == "180%"
+    assert LocalPluginSettings(settings.path).map_icon_scale() == 1.8
+
+    other = QtMapWindow(owner, _document(tmp_path), settings=settings, compact=True)
+    assert other.map_view.icon_scale == 1.8
+
+    other.set_icon_scale(0.5)
+    assert other.icon_slider.value() == 50
+    assert LocalPluginSettings(settings.path).map_icon_scale() == 1.8
+    window.shutdown()
+    other.shutdown()
+
+
 def test_map_fills_the_window_without_a_marker_text_column(qtbot, tmp_path: Path) -> None:
     owner = QWidget()
     qtbot.addWidget(owner)

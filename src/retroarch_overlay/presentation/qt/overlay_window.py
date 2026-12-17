@@ -100,6 +100,10 @@ class OverlaySettings(WindowStateSettings, Protocol):
 
     def save_map_view_state(self, key: str, state: dict[str, object]) -> None: ...
 
+    def map_icon_scale(self) -> float: ...
+
+    def save_map_icon_scale(self, value: float) -> None: ...
+
     def hero_paths(self, title: str) -> dict[str, list[tuple[int, int]]]: ...
 
     def save_hero_paths(
@@ -851,6 +855,7 @@ class QtOverlayWindow(QMainWindow):
                 theme=self._theme_name,
                 animate_objectives=self._animate_map_objectives,
             )
+            self._map_window.icon_scale_changed.connect(self._share_icon_scale)
         self._map_window.update_map(self._map_position, self._map_overlays)
         self._map_window.toggle()
 
@@ -880,8 +885,15 @@ class QtOverlayWindow(QMainWindow):
                 theme=self._theme_name,
                 animate_objectives=False,
             )
+            self._minimap_window.icon_scale_changed.connect(self._share_icon_scale)
         self._minimap_window.update_map(self._map_position, self._map_overlays)
         self._minimap_window.toggle()
+
+    def _share_icon_scale(self, scale: float) -> None:
+        """One marker size for the map and the minimap, which has no controls of its own."""
+        for window in (self._map_window, self._minimap_window):
+            if window is not None and window.icon_scale != scale:
+                window.set_icon_scale(scale)
 
     def _destroy_map_windows(self) -> None:
         self._map_retire_timer.stop()

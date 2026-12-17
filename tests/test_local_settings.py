@@ -348,6 +348,21 @@ class MapViewStateTests(unittest.TestCase):
             self.assertFalse(LocalPluginSettings(path).manual_layout())
             LocalPluginSettings(path).save_manual_layout(True)
             self.assertTrue(LocalPluginSettings(path).manual_layout())
+
+    def test_map_icon_scale_defaults_round_trips_and_is_clamped(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "local_settings.json"
+            settings = LocalPluginSettings(path)
+            self.assertEqual(settings.map_icon_scale(), 1.0)
+
+            settings.save_map_icon_scale(1.456)
+            self.assertEqual(LocalPluginSettings(path).map_icon_scale(), 1.46)
+
+            settings.save_map_icon_scale(40)
+            self.assertEqual(LocalPluginSettings(path).map_icon_scale(), 3.0)
+
+            path.write_text(json.dumps({"map_icon_scale": "big"}), encoding="utf-8")
+            self.assertEqual(LocalPluginSettings(path).map_icon_scale(), 1.0)
             LocalPluginSettings(path).save_manual_layout(False)
             self.assertFalse(LocalPluginSettings(path).manual_layout())
 
