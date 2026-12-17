@@ -52,7 +52,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--ff2-practice-writes", action=argparse.BooleanOptionalAction, default=True,
                         help="Allow verified local FF2 writes (enabled by default; RetroArch may pause Hardcore)")
     parser.add_argument("--ff3-practice-writes", action=argparse.BooleanOptionalAction, default=True,
-                        help="Allow local rate changes in FF3 practice IPS sessions, never the ordinary game")
+                        help="Allow verified local FF3 writes into the Mesen core: live reward rates and Heal party (enabled by default)")
     return parser
 
 

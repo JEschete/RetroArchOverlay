@@ -39,7 +39,7 @@ STATUS_BY_SLUG = {
         "PLAYING", "mesen", "Final Fantasy II (Japan) (En) (v1.6) (Chaos Rush).nes"
     ),
     "ff3_nes": RetroArchStatus(
-        "PLAYING", "mesen", "Final Fantasy III (Japan) (En) (v3.1) (AkIlLa).nes"
+        "PLAYING", "mesen", "Final Fantasy III (Japan) [T-En by Ad0220 v1.0].nes"
     ),
     "pokesoulsilver": RetroArchStatus(
         "PLAYING", "melonds", "Pokemon - SoulSilver Version (USA).nds"

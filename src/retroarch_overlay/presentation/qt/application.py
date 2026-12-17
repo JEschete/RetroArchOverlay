@@ -10,6 +10,7 @@ from PySide6.QtCore import QCoreApplication, QLibraryInfo
 from PySide6.QtWidgets import QApplication
 
 from .deployment import missing_qt_plugins
+from .touch_scroll import install_touch_scrolling
 
 
 APPLICATION_NAME = "RetroArch Overlay"
@@ -56,4 +57,5 @@ def create_qt_application(argv: Sequence[str] | None = None) -> QApplication:
     QCoreApplication.setOrganizationName(ORGANIZATION_NAME)
     QCoreApplication.setApplicationName(APPLICATION_NAME)
     application.setApplicationDisplayName(APPLICATION_NAME)
+    install_touch_scrolling(application)
     return application
