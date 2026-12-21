@@ -722,7 +722,8 @@ class QtMapView(QGraphicsView):
             region_width = region.width * layer.tile_width
             region_height = region.height * layer.tile_height
             region_fill = QColor(region.color)
-            region_fill.setAlpha(64)
+            if len(region.color) != 9:  # "#AARRGGBB" keeps its own opacity
+                region_fill.setAlpha(64)
             for offset_x, offset_y in _tile_offsets(layer, width, height):
                 item = self._map_scene.addRect(
                     source_x + offset_x,

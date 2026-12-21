@@ -172,7 +172,7 @@ class MapRegion:
     title: str
     detail: str = ""
     kind: str = "region"
-    color: str = "#f8c24e"
+    color: str = "#f8c24e"  # filled at 25% opacity, unless given as "#AARRGGBB"
     label: str = ""
     compact_label: str = ""
 
