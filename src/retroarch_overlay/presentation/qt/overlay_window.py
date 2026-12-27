@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 
 from ...app.controller import ControllerEvent, DiagnosticCode, OverlayDiagnostic
 from ...app.notifications import AlertNotification, AlertTracker, urgent_summary
+from ...core.layout import GAME_PAGE, SPECIALIZED_ROLES, companion_columns, section_pages
 from ...core.map import record_map_path
 from ...core.presentation import PanelModule, section_module, without_hidden_modules
 from ...core.models import (
@@ -61,7 +62,10 @@ from .window_state import (
 
 
 ROLE_NAMES = ("all", "area", "party", "goals")
-MANAGED_PRIMARY_MODES = frozenset({"rail", "dual-strips", "pause-drawer"})
+MANAGED_PRIMARY_MODES = frozenset(
+    {"rail", "dual-strips", "pause-drawer", "companion-screen"}
+)
+COMPANION_MODE = "companion-screen"
 MAP_RETIRE_GRACE_MS = 15_000
 LOGGER = logging.getLogger(__name__)
 
@@ -137,6 +141,7 @@ class QtOverlayWindow(QMainWindow):
         self._settings = settings
         self._current_game = ""
         self._active_roles: dict[str, str] = {}
+        self._active_pages: dict[str, str] = {}
         self._closed = False
         self._collapsed = False
         self._applying_layout_geometry = True
@@ -147,6 +152,9 @@ class QtOverlayWindow(QMainWindow):
         self._hidden_modules: dict[str, frozenset[str]] = {}
         self._known_modules: dict[str, dict[str, PanelModule]] = {}
         self._secondary_window: QtSecondaryPanelWindow | None = None
+        # Extra columns beside document_view while the panel fills a second screen.
+        self._extra_columns: list[PanelDocumentView] = []
+        self._column_roles: tuple[str, ...] = ()
         self._map_document: MapDocument | None = None
         self._map_position: MapPosition | None = None
         self._map_overlays: tuple[MapOverlay, ...] = ()
@@ -184,7 +192,9 @@ class QtOverlayWindow(QMainWindow):
         header_layout = QVBoxLayout(self.header)
         header_layout.setContentsMargins(12, 10, 12, 8)
         header_layout.setSpacing(2)
-        title_layout = QHBoxLayout()
+        self._header_layout = header_layout
+        self._one_line_header = False
+        title_layout = self._title_layout = QHBoxLayout()
         title_layout.setContentsMargins(0, 0, 0, 0)
         self.game_label = QLabel("RETROARCH OVERLAY", self.header)
         self.game_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
@@ -200,10 +210,21 @@ class QtOverlayWindow(QMainWindow):
         self.location_label.setAccessibleDescription("Current location or status")
         header_layout.addLayout(title_layout)
         header_layout.addWidget(self.location_label)
+        self._central_layout = layout
         layout.addWidget(self.header)
 
+        # Pages: the game's panels, and any page of its own a plugin offers (cheats).
+        self.page_bar = QFrame(central)
+        self.page_bar.setObjectName("pageBar")
+        self._page_layout = QHBoxLayout(self.page_bar)
+        self._page_layout.setContentsMargins(8, 4, 8, 0)
+        self._page_layout.setSpacing(4)
+        self.page_buttons: dict[str, QPushButton] = {}
+        self.page_bar.hide()
+        layout.addWidget(self.page_bar)
+
         self.controls = QFrame(central)
-        controls_layout = QHBoxLayout(self.controls)
+        controls_layout = self._controls_layout = QHBoxLayout(self.controls)
         controls_layout.setContentsMargins(8, 4, 8, 4)
         controls_layout.setSpacing(4)
         self.role_buttons: dict[str, QPushButton] = {}
@@ -255,11 +276,14 @@ class QtOverlayWindow(QMainWindow):
         self.urgent_strip.hide()
         layout.addWidget(self.urgent_strip)
 
-        self.document_view = PanelDocumentView(central)
-        self.document_view.map_navigation_requested.connect(self._browse_map_layer)
-        self.document_view.action_failed.connect(lambda message: self.statusBar().showMessage(message, 5000))
+        self.columns_host = QWidget(central)
+        self._columns_layout = QHBoxLayout(self.columns_host)
+        self._columns_layout.setContentsMargins(0, 0, 0, 0)
+        self._columns_layout.setSpacing(4)
+        self.document_view = self._new_document_view(self.columns_host)
         self.document_view.hide()
-        layout.addWidget(self.document_view, 1)
+        self._columns_layout.addWidget(self.document_view, 1)
+        layout.addWidget(self.columns_host, 1)
 
         self.toast_queue = QtToastQueue(self)
 
@@ -319,6 +343,8 @@ class QtOverlayWindow(QMainWindow):
         self.urgent_label.setPalette(alert_palette)
         self.toast_queue.set_theme(name)
         self.document_view.set_theme(name)
+        for view in getattr(self, "_extra_columns", ()):
+            view.set_theme(name)
         if self._secondary_window is not None:
             self._secondary_window.set_theme(name)
         for window in (self._map_window, self._minimap_window):
@@ -394,7 +420,11 @@ class QtOverlayWindow(QMainWindow):
             if hidden
             else source
         )
-        if self._current_game and self._current_game != snapshot.game:
+        if (
+            self._current_game
+            and self._current_game != snapshot.game
+            and self.document_view.state.active_role in ROLE_NAMES
+        ):
             self._active_roles[self._current_game] = self.document_view.state.active_role
         self._current_game = snapshot.game
         self._last_snapshot = snapshot
@@ -413,7 +443,9 @@ class QtOverlayWindow(QMainWindow):
             role = self._settings.active_role(snapshot.game)
         if role not in ROLE_NAMES:
             role = "all"
-        self.document_view.set_active_role(role)
+        self._sync_page_buttons(snapshot)
+        if not self._column_roles:
+            self.document_view.set_active_role(self._rail_role(role))
         self._sync_role_buttons(role)
         specialized = any(
             section.role in {"area", "party", "goals", "urgent"}
@@ -432,6 +464,7 @@ class QtOverlayWindow(QMainWindow):
         self.status_label.setText("Live · read-only")
         self.document_view.setVisible(not self._collapsed)
         self._refresh_layout()
+        self._sync_columns()
         self._sync_role_button_visibility(snapshot, specialized)
 
     def _render_diagnostic(self, diagnostic: OverlayDiagnostic) -> None:
@@ -446,7 +479,9 @@ class QtOverlayWindow(QMainWindow):
         self.location_label.setText(diagnostic.title)
         self.status_label.setText(diagnostic.message)
         self.controls.hide()
+        self.page_bar.hide()
         self.document_view.hide()
+        self._sync_columns()
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if event.modifiers() == Qt.KeyboardModifier.NoModifier:
@@ -481,10 +516,97 @@ class QtOverlayWindow(QMainWindow):
             return
         super().keyPressEvent(event)
 
+    def _sync_header(self) -> None:
+        """One line for the title, place, pages and map buttons while the panel fills a second screen."""
+        current = self._layout_manager.current
+        one_line = (self._last_snapshot is not None and not self._collapsed
+                    and current is not None and current.mode == COMPANION_MODE)
+        if one_line != self._one_line_header:
+            self._one_line_header = one_line
+            title, header, central = self._title_layout, self._header_layout, self._central_layout
+            moved = (self.location_label, self.page_bar, self.controls)
+            hidden = [widget.isHidden() for widget in moved]
+            if one_line:
+                title.setSpacing(12)
+                title.setStretch(0, 0)
+                for position, widget in enumerate(moved, start=1):
+                    (header if widget is self.location_label else central).removeWidget(widget)
+                    title.insertWidget(position, widget, 1 if widget is self.location_label else 0)
+                header.setContentsMargins(12, 4, 12, 4)
+                self._page_layout.setContentsMargins(0, 0, 0, 0)
+                self._controls_layout.setContentsMargins(0, 0, 0, 0)
+            else:
+                title.setSpacing(-1)
+                title.setStretch(0, 1)
+                for widget in moved:
+                    title.removeWidget(widget)
+                header.addWidget(self.location_label)
+                central.insertWidget(1, self.page_bar)
+                central.insertWidget(2, self.controls)
+                header.setContentsMargins(12, 10, 12, 8)
+                self._page_layout.setContentsMargins(8, 4, 8, 0)
+                self._controls_layout.setContentsMargins(8, 4, 8, 4)
+            for widget, was_hidden in zip(moved, hidden):
+                widget.setHidden(was_hidden)  # moving a widget hides it until Qt's next pass
+        self.status_label.setVisible(not self._collapsed and not one_line)
+
+    def _current_page(self) -> str:
+        snapshot = self._last_snapshot
+        page = self._active_pages.get(self._current_game, GAME_PAGE)
+        if snapshot is None or page not in section_pages(snapshot.sections):
+            return GAME_PAGE
+        return page
+
+    def _rail_role(self, role: str) -> str:
+        """The single view's filter: the picked page's sections, or the game's role tab."""
+        page = self._current_page()
+        return role if page == GAME_PAGE else f"page:{page}"
+
+    def _user_role(self) -> str:
+        role = self._active_roles.get(self._current_game)
+        if role is None and self._settings is not None and self._current_game:
+            role = self._settings.active_role(self._current_game)
+        return role if role in ROLE_NAMES else "all"
+
+    def _sync_page_buttons(self, snapshot: OverlaySnapshot | None) -> None:
+        pages = section_pages(snapshot.sections) if snapshot is not None else (GAME_PAGE,)
+        if tuple(self.page_buttons) != pages:
+            for button in self.page_buttons.values():
+                self._page_layout.removeWidget(button)
+                button.deleteLater()
+            self.page_buttons = {}
+            for page in pages:
+                button = QPushButton(page.upper(), self.page_bar)
+                button.setCheckable(True)
+                button.setAccessibleName(f"Show the {page} page")
+                button.clicked.connect(lambda _checked=False, chosen=page: self._select_page(chosen))
+                self._page_layout.addWidget(button)
+                self.page_buttons[page] = button
+            self._page_layout.addStretch(1)
+        current = self._current_page()
+        for page, button in self.page_buttons.items():
+            button.setChecked(page == current)
+        self.page_bar.setVisible(len(pages) > 1 and not self._collapsed)
+
+    def _select_page(self, page: str) -> None:
+        if not self._current_game:
+            return
+        self._active_pages[self._current_game] = page
+        snapshot = self._last_snapshot
+        self._sync_page_buttons(snapshot)
+        if self._column_roles:
+            self._sync_columns()
+        else:
+            self.document_view.set_active_role(self._rail_role(self._user_role()))
+        if snapshot is not None:
+            self._sync_role_button_visibility(
+                snapshot, any(section.role in SPECIALIZED_ROLES for section in snapshot.sections)
+            )
+
     def _select_role(self, role: str) -> None:
         if role not in ROLE_NAMES:
             return
-        self.document_view.set_active_role(role)
+        self.document_view.set_active_role(self._rail_role(role))
         if self._current_game:
             self._active_roles[self._current_game] = role
             if self._settings is not None:
@@ -500,6 +622,61 @@ class QtOverlayWindow(QMainWindow):
 
     def _set_hide_caught(self, hidden: bool) -> None:
         self.document_view.set_hide_caught(hidden)
+        for view in self._extra_columns:
+            view.set_hide_caught(hidden)
+
+    def _new_document_view(self, parent: QWidget) -> PanelDocumentView:
+        view = PanelDocumentView(parent)
+        view.map_navigation_requested.connect(self._browse_map_layer)
+        view.action_failed.connect(
+            lambda message: self.statusBar().showMessage(message, 5000)
+        )
+        return view
+
+    def _sync_columns(self) -> None:
+        """Spread the sections over columns while the panel fills a second screen."""
+        self._sync_header()
+        snapshot = self._last_snapshot
+        current = self._layout_manager.current
+        roles: tuple[str, ...] = ()
+        if (
+            snapshot is not None
+            and current is not None
+            and current.mode == COMPANION_MODE
+            and not self._collapsed
+        ):
+            roles = companion_columns(
+                snapshot.sections,
+                current.primary_panel.width,
+                self._layout_manager.profile.rail_width,
+                self._current_page(),
+            )
+        if not roles:
+            self._remove_extra_columns(len(self._extra_columns))
+            if self._column_roles:
+                self._column_roles = ()
+                self.document_view.set_active_role(self._rail_role(self._user_role()))
+            return
+        self._column_roles = roles
+        self.document_view.set_active_role(roles[0])
+        while len(self._extra_columns) < len(roles) - 1:
+            view = self._new_document_view(self.columns_host)
+            view.set_theme(self._theme_name)
+            view.set_hide_caught(self.hide_caught.isChecked())
+            self._columns_layout.addWidget(view, 1)
+            self._extra_columns.append(view)
+        self._remove_extra_columns(len(self._extra_columns) - (len(roles) - 1))
+        for view, role in zip(self._extra_columns, roles[1:]):
+            view.set_snapshot(snapshot, content_scope=self._last_content_scope)
+            view.set_active_role(role)
+            view.setVisible(self.document_view.isVisible())
+
+    def _remove_extra_columns(self, count: int) -> None:
+        for _ in range(max(0, count)):
+            view = self._extra_columns.pop()
+            self._columns_layout.removeWidget(view)
+            view.hide()
+            view.deleteLater()
 
     def _show_overlay_settings(self) -> None:
         if self._settings_dialog is not None and self._settings_dialog.isVisible():
@@ -622,6 +799,9 @@ class QtOverlayWindow(QMainWindow):
         current = self._layout_manager.current
         if current is None or current.mode not in MANAGED_PRIMARY_MODES:
             return
+        if current.mode == COMPANION_MODE:
+            # The panel owns its second screen; moving it is not a choice to keep.
+            return
         self._layout_manager.deactivate()
         self._manual_layout_override = True
         self._store_manual_layout(True)
@@ -641,10 +821,12 @@ class QtOverlayWindow(QMainWindow):
         try:
             if self._collapsed:
                 self.controls.hide()
+                self.page_bar.hide()
                 self.status_label.hide()
                 self.urgent_strip.hide()
                 self.document_view.hide()
                 self._hide_secondary_window()
+                self._sync_columns()
                 collapsed_height = self.header.sizeHint().height()
                 self.setMinimumHeight(collapsed_height)
                 self.setMaximumHeight(collapsed_height)
@@ -672,6 +854,7 @@ class QtOverlayWindow(QMainWindow):
                     specialized or snapshot.supports_caught_filter or map_available
                 )
                 self.document_view.show()
+                self._sync_page_buttons(snapshot)
                 self._set_urgent_summary(urgent_summary(snapshot))
         finally:
             self._applying_layout_geometry = False
@@ -719,8 +902,14 @@ class QtOverlayWindow(QMainWindow):
         if self._collapsed:
             self._hide_secondary_window()
             return
-        if self._manual_layout_override:
+        if self._manual_layout_override and not self._companion_screen_free(snapshot):
             self._hide_secondary_window()
+            current = self._layout_manager.current
+            if current is not None and current.mode == COMPANION_MODE:
+                # The second screen went away: hand back the hand-placed window.
+                self._layout_manager.deactivate()
+                self._sync_columns()
+                self._restore_unmanaged_geometry()
             return
         if snapshot is None or snapshot.display_spec is None:
             if self._layout_manager.current is not None:
@@ -741,7 +930,7 @@ class QtOverlayWindow(QMainWindow):
         status = self._controller.last_status
         self._applying_layout_geometry = True
         try:
-            layout, _ = self._layout_manager.apply(
+            layout, changed = self._layout_manager.apply(
                 self,
                 snapshot.display_spec,
                 paused=status is not None and status.state == "PAUSED",
@@ -763,6 +952,8 @@ class QtOverlayWindow(QMainWindow):
                 _content_scope(self._controller.content_key, snapshot.game),
                 layout.secondary_panel,
             )
+        if changed or (layout.mode == COMPANION_MODE) != bool(self._column_roles):
+            self._sync_columns()
         self._sync_role_button_visibility(
             snapshot,
             any(
@@ -779,10 +970,30 @@ class QtOverlayWindow(QMainWindow):
         dual_strips = (
             snapshot.display_spec is not None
             and self._layout_manager.current is not None
-            and self._layout_manager.current.mode == "dual-strips"
+            and self._layout_manager.current.mode in {"dual-strips", COMPANION_MODE}
         )
+        game_page = self._current_page() == GAME_PAGE
         for button in self.role_buttons.values():
-            button.setVisible(specialized and not dual_strips)
+            button.setVisible(specialized and not dual_strips and game_page)
+
+    def _restore_unmanaged_geometry(self) -> None:
+        rect = self._unmanaged_geometry
+        self._applying_layout_geometry = True
+        try:
+            self.setGeometry(rect.left, rect.top, rect.width, rect.height)
+        finally:
+            self._applying_layout_geometry = False
+
+    def _companion_screen_free(self, snapshot: OverlaySnapshot | None) -> bool:
+        """True when a free second screen overrides a hand-placed window."""
+        if snapshot is None or snapshot.display_spec is None:
+            return False
+        if self._layout_manager.profile.companion_screen == "off":
+            return False
+        try:
+            return self._layout_manager.companion_area(self, snapshot.display_spec) is not None
+        except (OSError, AttributeError):
+            return False
 
     def _hide_secondary_window(self) -> None:
         if self._secondary_window is not None:

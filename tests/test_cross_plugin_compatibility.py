@@ -59,6 +59,57 @@ STATUS_BY_SLUG = {
     "pokered": RetroArchStatus(
         "PLAYING", "gambatte", "Pokemon Red"
     ),
+    "mhfu": RetroArchStatus(
+        "PLAYING", "playstation_portable", "Monster Hunter Freedom Unite (Europe) (En,Fr,De,Es,It)"
+    ),
+    "zelda1_nes": RetroArchStatus(
+        "PLAYING", "mesen", "Legend of Zelda, The (USA) (Rev 1).nes"
+    ),
+    "zelda2_nes": RetroArchStatus(
+        "PLAYING", "mesen", "Zelda II - The Adventure of Link (USA).nes"
+    ),
+    "golden_axe": RetroArchStatus(
+        "PLAYING", "mega_drive", "Golden Axe (World) (Rev A)"
+    ),
+    "streets_of_rage": RetroArchStatus(
+        "PLAYING", "mega_drive", "Streets of Rage (World) (Rev A)"
+    ),
+    "streets_of_rage_2": RetroArchStatus(
+        "PLAYING", "mega_drive", "Streets of Rage 2 (USA)"
+    ),
+    "streets_of_rage_3": RetroArchStatus(
+        "PLAYING", "mega_drive", "Streets of Rage 3 (USA)"
+    ),
+    "bare_knuckle_3": RetroArchStatus(
+        "PLAYING", "mega_drive", "Bare Knuckle III (Japan) (En) (Twilight Translations)"
+    ),
+    "golden_axe_2": RetroArchStatus(
+        "PLAYING", "mega_drive", "Golden Axe II (World) (Enhanced Colors) (v1.0) (Pyron)"
+    ),
+    "golden_axe_3": RetroArchStatus(
+        "PLAYING", "mega_drive", "Golden Axe III (Japan) (En)"
+    ),
+    "sonic_3": RetroArchStatus(
+        "PLAYING", "mega_drive", "Sonic The Hedgehog 3 (USA)"
+    ),
+    "altered_beast": RetroArchStatus(
+        "PLAYING", "mega_drive", "Altered Beast (Japan, USA) (En) (Rev A)"
+    ),
+    "the_tick": RetroArchStatus(
+        "PLAYING", "mega_drive", "Tick, The (USA)"
+    ),
+    "batman_forever": RetroArchStatus(
+        "PLAYING", "mega_drive", "Batman Forever (World)"
+    ),
+    "mortal_kombat": RetroArchStatus(
+        "PLAYING", "mega_drive", "Mortal Kombat (World)"
+    ),
+    "mortal_kombat_2": RetroArchStatus(
+        "PLAYING", "mega_drive", "Mortal Kombat II (World)"
+    ),
+    "mortal_kombat_3": RetroArchStatus(
+        "PLAYING", "mega_drive", "Mortal Kombat 3 (USA)"
+    ),
 }
 
 

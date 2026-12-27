@@ -455,3 +455,41 @@ def test_guide_contents_links_navigate_to_heading_anchors(qtbot) -> None:
     assert 'name="chapter-59"' in widget.document_browser.toHtml()
     widget._open_document_anchor(QUrl("#chapter-59"))
     assert widget.document_browser.verticalScrollBar().value() > 0
+
+
+def test_a_switch_shows_the_snapshots_state_not_the_click(qtbot) -> None:
+    command = Mock()
+
+    def snapshot(active):
+        action = PanelAction("No damage", "No damage", (), key="switch", command=command, active=active, large=True)
+        return OverlaySnapshot("Game", "Area", (PanelSection("Cheats", (), actions=(action,), collapsible=False),))
+
+    view = PanelDocumentView()
+    qtbot.addWidget(view)
+    view.resize(360, 400)
+    view.show()
+    view.set_snapshot(snapshot(False))
+    section = view.section_widget(view.state.section_views[0].identity)
+    assert section is not None and section.header_button.text() == "Cheats"  # nothing to fold, so no arrow
+    button = section.action_widget(view.state.section_views[0].actions[0].identity).toggle_button
+    assert not button.isChecked() and button.accessibleName() == "No damage; off"
+    assert button.height() >= 44
+
+    qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
+    command.assert_called_once_with()
+    assert not button.isChecked()
+
+    view.set_snapshot(snapshot(True))
+    assert button.isChecked() and button.accessibleName() == "No damage; on"
+
+
+def test_an_opened_section_starts_unfolded_and_can_be_folded(qtbot) -> None:
+    section = PanelSection("Items", (PanelRow("Raft"), PanelRow("Boots")), key="items", opened=True)
+    view = PanelDocumentView()
+    qtbot.addWidget(view)
+    view.show()
+    view.set_snapshot(OverlaySnapshot("Game", "Area", (section,)))
+    assert len(view.state.section_views[0].rows) == 2
+    qtbot.mouseClick(view.section_widget(view.state.section_views[0].identity).header_button,
+                     Qt.MouseButton.LeftButton)
+    assert len(view.state.section_views[0].rows) == 1

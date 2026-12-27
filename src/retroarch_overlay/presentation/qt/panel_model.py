@@ -17,6 +17,7 @@ class PanelRowRole(IntEnum):
     CHIPS = int(Qt.ItemDataRole.UserRole) + 6
     METERS = int(Qt.ItemDataRole.UserRole) + 7
     DETAIL = int(Qt.ItemDataRole.UserRole) + 8
+    ICON_SIZE = int(Qt.ItemDataRole.UserRole) + 9
 
 
 class PanelModelUpdate(str, Enum):
@@ -34,6 +35,7 @@ _ROLE_NAMES = {
     PanelRowRole.CHIPS: QByteArray(b"chips"),
     PanelRowRole.METERS: QByteArray(b"meters"),
     PanelRowRole.DETAIL: QByteArray(b"detail"),
+    PanelRowRole.ICON_SIZE: QByteArray(b"iconSize"),
 }
 
 _VALUE_ROLES = [
@@ -89,6 +91,8 @@ class PanelRowModel(QAbstractListModel):
             return row.meters
         if role == PanelRowRole.DETAIL:
             return row.detail
+        if role == PanelRowRole.ICON_SIZE:
+            return row.icon_size
         return None
 
     def roleNames(self) -> dict[int, QByteArray]:
@@ -126,7 +130,8 @@ def panel_rows_structure(
     rows: tuple[PanelRow, ...],
 ) -> tuple[tuple[object, ...], ...]:
     return tuple(
-        (bool(row.icon), len(row.chips), row.progress is not None, len(row.meters), bool(row.detail))
+        (row.icon_size if row.icon else None, len(row.chips), row.progress is not None, len(row.meters),
+         bool(row.detail))
         for row in rows
     )
 

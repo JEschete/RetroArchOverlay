@@ -26,7 +26,7 @@ USER_SPACE_END = 0x00007FFFFFFFFFFF
 
 _PROCESS_ACCESS = 0x0400 | 0x0010 | 0x0020 | 0x0008  # QUERY_INFORMATION | VM_READ | VM_WRITE | VM_OPERATION
 _QUERY_LIMITED_INFORMATION = 0x1000
-_MEM_COMMIT, _MEM_PRIVATE, _MEM_IMAGE = 0x1000, 0x20000, 0x1000000
+_MEM_COMMIT, _MEM_PRIVATE, _MEM_MAPPED, _MEM_IMAGE = 0x1000, 0x20000, 0x40000, 0x1000000
 _PAGE_NOACCESS, _PAGE_GUARD = 0x01, 0x100
 _PAGE_READWRITE, _PAGE_WRITECOPY, _PAGE_EXECUTE_READWRITE, _PAGE_EXECUTE_WRITECOPY = 0x04, 0x08, 0x40, 0x80
 _ERROR_INSUFFICIENT_BUFFER = 122
@@ -263,10 +263,11 @@ class _MemoryBasicInformation(ctypes.Structure):
 
 def memory_regions(handle: int, *, include_image: bool = False, writable: bool = True,
                    copy_on_write: bool | None = None, min_size: int = 0x800,
-                   max_size: int = MAX_REGION) -> list[tuple[int, int]]:
+                   max_size: int = MAX_REGION, mapped: bool = False) -> list[tuple[int, int]]:
     """(base, size) of committed, accessible regions in user space.
 
     Private heap regions always; DLL image sections (a core's static arrays) with include_image.
+    mapped lists file-mapping sections instead (cores such as melonDS DS keep guest RAM in one).
     writable keeps read-write pages; copy_on_write (default: same as include_image) also keeps
     write-copy pages, as image data sections are.
     """
@@ -274,6 +275,8 @@ def memory_regions(handle: int, *, include_image: bool = False, writable: bool =
     query.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.POINTER(_MemoryBasicInformation), ctypes.c_size_t]
     query.restype = ctypes.c_size_t
     kinds = (_MEM_PRIVATE, _MEM_IMAGE) if include_image else (_MEM_PRIVATE,)
+    if mapped:
+        kinds = (_MEM_MAPPED,)
     protection = _PAGE_READWRITE | _PAGE_EXECUTE_READWRITE
     if include_image if copy_on_write is None else copy_on_write:
         protection |= _PAGE_WRITECOPY | _PAGE_EXECUTE_WRITECOPY

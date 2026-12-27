@@ -84,6 +84,10 @@ class SnapshotCadence:
     def reset(self) -> None:
         self._content_key = None
 
+    def taken(self, now: float) -> None:
+        """A snapshot was taken out of turn; the next one is due an interval from now."""
+        self._last_snapshot_at = now
+
     def should_snapshot(self, status: RetroArchStatus, now: float) -> bool:
         if status.state not in {"PLAYING", "PAUSED"}:
             self._content_key = None
@@ -217,7 +221,10 @@ class OverlayController:
         capture = getattr(adapter, "capture", None)
         if status.state == "PLAYING" and not should_snapshot and callable(capture):
             try:
-                capture(self._client)
+                # True: something on the plugin's panel cannot wait for the next regular snapshot.
+                if capture(self._client) is True:
+                    should_snapshot = True
+                    self._cadence.taken(current_time)
             except Exception as error:
                 LOGGER.warning("Plugin high-frequency capture failed: %s", error)
         if not should_snapshot:

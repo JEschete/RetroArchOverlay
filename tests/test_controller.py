@@ -143,6 +143,24 @@ class OverlayControllerTests(unittest.TestCase):
         adapter.capture.assert_called_once_with(client)
         adapter.snapshot.assert_called_once_with(client)
 
+    def test_a_plugin_can_ask_for_a_snapshot_out_of_turn(self) -> None:
+        status = RetroArchStatus("PLAYING", "core", "Game", "12345678")
+        client = Mock()
+        client.get_status.return_value = status
+        adapter = Mock()
+        adapter.snapshot.return_value = OverlaySnapshot("Game", "Location", ())
+        adapter.capture.side_effect = (True, False, False)
+        registry = Mock()
+        registry.find.return_value = adapter
+        controller = OverlayController(client, registry, cadence=SnapshotCadence(0.25))
+
+        controller.poll_once(10.0)
+        self.assertIsNotNone(controller.poll_once(10.20))
+        self.assertEqual(adapter.snapshot.call_count, 2)
+        self.assertIsNone(controller.poll_once(10.30))  # the regular one was due, and is put off
+        self.assertIsNone(controller.poll_once(10.40))
+        self.assertIsNotNone(controller.poll_once(10.46))
+
     def test_capture_failure_does_not_block_full_snapshot(self) -> None:
         status = RetroArchStatus("PLAYING", "core", "Game", "12345678")
         client = Mock()

@@ -248,7 +248,7 @@ class PanelDocumentState:
 
 
 def _opens_by_default(section: PanelSection) -> bool:
-    return section.alert or section.role == "urgent"
+    return section.alert or section.opened or section.role == "urgent"
 
 
 def _section_entries(

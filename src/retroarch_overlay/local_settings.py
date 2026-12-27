@@ -73,6 +73,9 @@ class LocalPluginSettings:
             manage_retroarch_window=_boolean(
                 value.get("manage_retroarch_window"), True
             ),
+            companion_screen=(
+                "off" if value.get("companion_screen") == "off" else "auto"
+            ),
         )
 
     def save_layout_profile(self, profile: LayoutProfile) -> None:
@@ -84,6 +87,7 @@ class LocalPluginSettings:
             "density": profile.density,
             "game_scaling": profile.game_scaling,
             "manage_retroarch_window": profile.manage_retroarch_window,
+            "companion_screen": profile.companion_screen,
         }
         self._write(document)
 
@@ -114,6 +118,7 @@ class LocalPluginSettings:
             "density": profile.density,
             "game_scaling": profile.game_scaling,
             "manage_retroarch_window": profile.manage_retroarch_window,
+            "companion_screen": profile.companion_screen,
         }
         document["theme"] = theme
         document["overlay_opacity"] = round(

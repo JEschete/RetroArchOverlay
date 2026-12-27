@@ -3,7 +3,12 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Protocol
 
-from ..core.layout import CompanionLayout, compute_companion_layout
+from ..core.layout import (
+    CompanionLayout,
+    choose_companion_screen,
+    compute_companion_layout,
+    compute_companion_screen_layout,
+)
 from ..core.models import (
     GameDisplaySpec,
     LayoutProfile,
@@ -23,6 +28,9 @@ class CompanionGeometryTarget(Protocol):
     def available_work_area(self) -> ScreenRect: ...
 
     def set_geometry(self, rect: ScreenRect) -> None: ...
+
+    # Optional: every screen's work area, for a companion (second) screen.
+    # Targets without it are treated as single-screen.
 
 
 class CompanionLayoutManager:
@@ -45,6 +53,19 @@ class CompanionLayoutManager:
         paused: bool = False,
     ) -> tuple[CompanionLayout, bool]:
         geometry = self._provider.retroarch_geometry()
+        companion = self._companion_area(target, display, geometry)
+        if companion is not None and geometry is not None:
+            layout = compute_companion_screen_layout(
+                geometry.work_area, companion, display, self.profile
+            )
+            changed = layout != self.current
+            self.current = layout
+            # The game keeps its whole screen: leave RetroArch's window alone.
+            if self._managed_target is not None:
+                self.restore_retroarch_window()
+            if changed:
+                target.set_geometry(layout.primary_panel)
+            return layout, changed
         work_area = geometry.work_area if geometry is not None else target.available_work_area()
         dpi = geometry.dpi if geometry is not None else 96
         profile = replace(
@@ -93,6 +114,33 @@ class CompanionLayoutManager:
         if changed:
             target.set_geometry(layout.primary_panel)
         return layout, changed
+
+    def companion_area(
+        self, target: CompanionGeometryTarget, display: GameDisplaySpec
+    ) -> ScreenRect | None:
+        """The free screen the panel would fill, or None."""
+        return self._companion_area(
+            target, display, self._provider.retroarch_geometry()
+        )
+
+    def _companion_area(
+        self,
+        target: CompanionGeometryTarget,
+        display: GameDisplaySpec,
+        geometry: WindowGeometry | None,
+    ) -> ScreenRect | None:
+        # DS games draw their second screen themselves; the touch screen is
+        # the companion there.
+        if (
+            self.profile.companion_screen == "off"
+            or display.layout_key == "nds"
+            or geometry is None
+        ):
+            return None
+        screens = getattr(target, "screen_work_areas", None)
+        if screens is None:
+            return None
+        return choose_companion_screen(geometry.work_area, tuple(screens()))
 
     def restore_retroarch_window(self) -> None:
         if self._original_window is not None:

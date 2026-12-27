@@ -1,13 +1,14 @@
 from pathlib import Path
 
 from PIL import Image
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QPoint, QSize, Qt
 from PySide6.QtGui import QAccessible, QColor
 from PySide6.QtWidgets import QStyleOptionViewItem
 
 from reference_documents import reference_rows
-from retroarch_overlay.core.models import PanelChip, PanelRow
+from retroarch_overlay.core.models import PanelChip, PanelMeter, PanelRow
 from retroarch_overlay.presentation.qt import PanelRowListView, QtIconCache
+from retroarch_overlay.presentation.qt.panel_delegate import chip_layout
 from retroarch_overlay.presentation.theme import THEME_PALETTES
 
 
@@ -76,6 +77,21 @@ def test_icon_cache_is_bounded_and_preserves_device_ratio(tmp_path: Path, qapp) 
     assert pixmaps[-1] is not None
     assert pixmaps[-1].devicePixelRatio() == 1.5
     assert pixmaps[-1].size() == QSize(36, 36)
+
+
+def test_an_icon_can_be_large(qtbot, tmp_path: Path) -> None:
+    path = tmp_path / "light.png"
+    Image.new("RGB", (120, 120), "#00ff00").save(path)
+    view = PanelRowListView((PanelRow("Now", icon=str(path)), PanelRow("Now", icon=str(path), icon_size=120)))
+    qtbot.addWidget(view)
+    view.resize(400, 300)
+    view.show()
+    small, large = (view.visualRect(view.model().index(row)) for row in (0, 1))
+    assert small.height() < 60 and 120 <= large.height() < 150
+    image = view.viewport().grab().toImage()
+    ratio = image.devicePixelRatio()
+    place = QPoint(large.left() + 100, large.center().y())
+    assert image.pixelColor(place * ratio) == QColor("#00ff00")
 
 
 def test_missing_icon_does_not_prevent_row_rendering(qtbot, tmp_path: Path) -> None:
@@ -161,3 +177,52 @@ def test_detail_block_adds_height_and_paints_muted_under_the_title(qtbot) -> Non
     )
     colors = _image_colors(view)
     assert QColor(THEME_PALETTES["light"]["muted"]).name() in colors
+
+
+def _hint_without_width(qtbot, row: PanelRow, width: int = 340) -> int:
+    """A row's height as Qt asks for it: with no width in the option."""
+    view = PanelRowListView((row,))
+    view.resize(width, 400)
+    qtbot.addWidget(view)
+    view.show()
+    option = QStyleOptionViewItem()
+    option.widget, option.font = view, view.font()
+    return view.row_delegate.sizeHint(option, view.row_model.index(0)).height()
+
+
+def test_height_counts_the_meter_lines_that_are_drawn(qtbot) -> None:
+    def meters(count):
+        return tuple(PanelMeter(str(n), 1, 2) for n in range(count))
+
+    # Two and three meters take the same two lines, five take three; none of them a line each.
+    text = PanelRow("Found")
+    line = _hint_without_width(qtbot, PanelRow("Found", meters=meters(1))) - _hint_without_width(qtbot, text)
+    base = _hint_without_width(qtbot, text)
+    assert _hint_without_width(qtbot, PanelRow("Found", meters=meters(3))) == base + 2 * line
+    assert _hint_without_width(qtbot, PanelRow("Found", meters=meters(5))) == base + 3 * line
+
+
+def test_a_row_of_only_bars_has_no_blank_line(qtbot) -> None:
+    meter = (PanelMeter("Life", 1, 2),)
+    assert _hint_without_width(qtbot, PanelRow("", meters=meter)) < _hint_without_width(
+        qtbot, PanelRow("Life", meters=meter))
+
+
+def test_chips_that_do_not_fit_wrap_under_the_text(qtbot) -> None:
+    assert chip_layout([50, 50], 300) == []  # beside the text, as before
+    assert chip_layout([90, 90, 90, 90], 300) == [[0, 1, 2], [3]]
+    assert chip_layout([400], 300) == [[0]]
+    few = PanelRow("Items", chips=(PanelChip("Raft"),))
+    many = PanelRow("Items", chips=tuple(PanelChip(f"Item number {n}") for n in range(8)))
+    assert _hint_without_width(qtbot, many) > _hint_without_width(qtbot, few) * 2
+
+
+def test_wrapped_chips_stay_inside_the_row(qtbot) -> None:
+    colors = ("#aa0011", "#00aa11", "#1100aa", "#aa00aa", "#00aaaa")
+    view = PanelRowListView((PanelRow("", chips=tuple(PanelChip(f"A longer name {n}", color)
+                                                      for n, color in enumerate(colors))),))
+    view.resize(260, 300)
+    qtbot.addWidget(view)
+    view.show()
+    qtbot.waitUntil(lambda: view.height() > view.sizeHintForRow(0))
+    assert set(colors) <= _image_colors(view)

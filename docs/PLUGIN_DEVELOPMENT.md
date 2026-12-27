@@ -147,7 +147,7 @@ The adapter receives shared services and its repository path through `GameContex
 
 ### Optional high-frequency capture
 
-An adapter may expose `capture(memory) -> None` for lightweight telemetry that must survive fast-forward between full UI snapshots. The controller invokes it every 50 ms while RetroArch is playing and skips it on ticks that already call `snapshot(memory)`. Capture failures are logged and do not block normal snapshots.
+An adapter may expose `capture(memory) -> bool | None` for lightweight telemetry that must survive fast-forward between full UI snapshots. The controller invokes it every 50 ms while RetroArch is playing and skips it on ticks that already call `snapshot(memory)`. Capture failures are logged and do not block normal snapshots. Return `True` to have `snapshot(memory)` called right away, for something on the panel that cannot wait for the next regular snapshot, such as the last seconds of a countdown.
 
 Keep this hook narrowly bounded: read only the memory required for transition detection, avoid network or decomp work, collapse identical samples, and persist incrementally outside the repository. The hook runs on the controller thread, so it must return promptly. Full presentation remains owned by `snapshot(memory)`.
 
@@ -207,6 +207,16 @@ CPU-heavy tasks on the UI thread. Publish the current value in subsequent snapsh
 The Qt host preserves focused edits across refreshes and contains callback errors
 through the same failure signal as command actions. Numeric inputs follow their
 section's open/closed visibility; they do not automatically expand a section.
+
+### Maps
+
+A snapshot with a `map_document` and a `map_position` gives the player the Map and Minimap windows. The layer whose `map_id` is the position's is shown. Keep the title and the layer keys the same while a game runs, and keep sending the last document and position between two places: the open windows then stay as they are.
+
+- **Pictures.** `image_loader` returns a file, or the contents of one as `bytes`. With `background_image=True` it runs in a worker thread, for pictures that take time to draw. `procedural=True` keeps the player's trail out of the saved ones.
+- **Large levels.** `MapLayer.span` is how many pixels of the picture a minimap shows across at its usual zoom, instead of starting from the whole of it. The Map window still starts with the whole level.
+- **Boards that turn.** `MapLayer.turns` keeps the player in the middle and their `MapPosition.heading` up. It always shows `span` pixels, at any zoom. Use it with `wraps=True`, or leave enough room around the player.
+- **The player.** A blinking dot; `MapPosition.heading` makes it an arrow, `MapPosition.image_path` a small framed picture.
+- **Markers with a picture.** With `MapWaypoint.image_width`, the picture is centred on the point, is that many map pixels wide, and stays at least `min_width` screen pixels wide. Send only what is still there, such as the rings nobody has taken; the host changes just the markers that differ.
 
 ## Test the Plugin
 

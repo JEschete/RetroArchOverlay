@@ -25,7 +25,7 @@ from ...core.models import (
     MapOverlay,
     MapPosition,
 )
-from .map_view import QtMapView
+from .map_view import MINIMAP_ZOOM, QtMapView
 from .theme import apply_qt_theme
 from .window_state import (
     WindowStateSettings,
@@ -36,8 +36,6 @@ from .window_state import (
 
 
 LOGGER = logging.getLogger(__name__)
-
-MINIMAP_ZOOM = 4
 
 OVERLAY_LABELS = {
     "player": "Player",
@@ -146,6 +144,7 @@ class QtMapWindow(QWidget):
             animate_objectives=animate_objectives,
             blink_player=True,
             follow_zoomed=compact,
+            nearby=compact,
             parent=self,
         )
         overlay_columns = 4

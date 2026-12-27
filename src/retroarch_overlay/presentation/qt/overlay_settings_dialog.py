@@ -119,6 +119,13 @@ class QtOverlaySettingsDialog(QDialog):
         self.manage_window = QCheckBox("Resize windowed RetroArch", self)
         self.manage_window.setChecked(profile.manage_retroarch_window)
         form.addRow("RetroArch", self.manage_window)
+
+        self.companion_screen = QCheckBox(
+            "Fill a free second screen (not for DS games)", self
+        )
+        self.companion_screen.setChecked(profile.companion_screen != "off")
+        self.companion_screen.setAccessibleName("Use a second screen for the panel")
+        form.addRow("Second screen", self.companion_screen)
         layout.addLayout(form)
 
         self.modules_label = QLabel(
@@ -171,6 +178,7 @@ class QtOverlaySettingsDialog(QDialog):
             density=str(self.density.currentData()),
             game_scaling=str(self.scaling.currentData()),
             manage_retroarch_window=self.manage_window.isChecked(),
+            companion_screen="auto" if self.companion_screen.isChecked() else "off",
         )
         return profile, str(self.theme.currentData()), self.opacity.value() / 100
 

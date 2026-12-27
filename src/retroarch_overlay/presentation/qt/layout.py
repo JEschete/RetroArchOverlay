@@ -70,6 +70,12 @@ class QtGeometryTarget:
             return ScreenRect(0, 0, max(1, self._window.width()), max(1, self._window.height()))
         return _rect_from_qt(screen.availableGeometry())
 
+    def screen_work_areas(self) -> tuple[ScreenRect, ...]:
+        return tuple(
+            _rect_from_qt(screen.availableGeometry())
+            for screen in QGuiApplication.screens()
+        )
+
     def set_geometry(self, rect: ScreenRect) -> None:
         handle = self._window.windowHandle()
         margins = handle.frameMargins() if handle is not None else QMargins()
@@ -107,6 +113,11 @@ class QtResponsiveLayoutManager(CompanionLayoutManager):
             display,
             paused=paused,
         )
+
+    def companion_area(  # type: ignore[override]
+        self, target: QWidget, display: GameDisplaySpec
+    ) -> ScreenRect | None:
+        return super().companion_area(QtGeometryTarget(target), display)
 
 
 def _qt_screen_scales() -> tuple[QtScreenScale, ...]:

@@ -1,3 +1,5 @@
+import io
+from math import hypot
 from pathlib import Path
 from threading import get_ident
 from unittest.mock import Mock
@@ -706,3 +708,158 @@ def test_entity_marker_symbols_are_distinct_and_centered_on_their_icons(
         centered = item.pos() + item.boundingRect().center()
         assert abs(centered.x()) < 0.01
         assert abs(centered.y()) < 0.01
+
+
+def _large(path: Path, size: tuple[int, int] = (4000, 800)) -> Path:
+    Image.new("RGB", size, (20, 40, 60)).save(path)
+    return path
+
+
+def _scale(view: QtMapView) -> float:
+    return hypot(view.transform().m11(), view.transform().m12())
+
+
+def _center(view: QtMapView) -> tuple[float, float]:
+    center = view.mapToScene(view.viewport().rect().center())
+    return center.x(), center.y()
+
+
+def test_a_minimap_of_a_large_level_shows_the_players_surroundings(qtbot, tmp_path: Path) -> None:
+    layer = MapLayer("act", "Act", "Act", _large(tmp_path / "act.png"), tile_width=1, tile_height=1, map_id=1, span=400)
+    document = MapDocument("Game", (layer,))
+    whole, near = QtMapView(document), QtMapView(document, follow_zoomed=True, nearby=True)
+    for view in (whole, near):
+        qtbot.addWidget(view)
+        view.resize(200, 200)
+        view.show()  # laid out only then
+        view.set_zoom(4)
+        view.update_map(MapPosition("Act", 1, 2000, 400))
+    assert _scale(whole) == pytest.approx(4 * 196 / 4000, rel=0.1)  # four times the whole of it
+    assert _scale(near) == pytest.approx(200 / 400, rel=0.02)
+    assert _center(near) == pytest.approx((2000, 400), abs=3)
+    near.set_zoom(8)
+    assert _scale(near) == pytest.approx(200 / 200, rel=0.02)
+    near.set_zoom(1)
+    assert _scale(near) == pytest.approx(196 / 4000, rel=0.1)
+
+
+def test_a_turning_map_keeps_the_players_heading_up(qtbot, tmp_path: Path) -> None:
+    layer = MapLayer("stage", "Stage", "Stage", _image(tmp_path / "stage.png"), tile_width=1, tile_height=1, map_id=1,
+                     wraps=True, wrap_width=64, wrap_height=64, span=32, turns=True)
+    view = QtMapView(MapDocument("Game", (layer,)))
+    qtbot.addWidget(view)
+    view.resize(322, 322)
+    view.show()
+    for heading, right in ((0, (1, 0)), (90, (0, 1)), (270, (0, -1))):
+        view.update_map(MapPosition("Stage", 1, 60, 10, heading=heading))
+        assert _center(view) == pytest.approx((64 + 60, 64 + 10), abs=0.3)
+        start, end = view.mapToScene(160, 160), view.mapToScene(170, 160)
+        assert (end.x() - start.x(), end.y() - start.y()) == pytest.approx(right, abs=0.01)
+        assert _scale(view) == pytest.approx(10)
+    view.set_zoom(16)
+    assert _scale(view) == pytest.approx(10)
+    assert not view.player_timer_active  # an arrow is seen without blinking
+
+
+def test_a_map_that_does_not_turn_shows_the_heading_with_the_arrow(qtbot, tmp_path: Path) -> None:
+    view = QtMapView(MapDocument("Game", (MapLayer("world", "World", "Outside", _image(tmp_path / "world.png")),)))
+    qtbot.addWidget(view)
+    view.update_map(MapPosition("Outside", 0, 1, 1, True, heading=90))
+    (arrow,) = view._player_items
+    assert arrow.rotation() == 90 and view.transform().m12() == 0
+    view.update_map(MapPosition("Outside", 0, 1, 1, True))
+    (dot,) = view._player_items
+    assert dot is not arrow and dot.rotation() == 0
+
+
+def test_the_players_picture_takes_the_place_of_the_dot(qtbot, tmp_path: Path) -> None:
+    view = QtMapView(MapDocument("Game", (MapLayer("world", "World", "Outside", _image(tmp_path / "world.png")),)))
+    qtbot.addWidget(view)
+    face = _image(tmp_path / "face.png", (255, 0, 0))
+    view.update_map(MapPosition("Outside", 0, 1, 1, True, image_path=face))
+    view.show()
+    (item,) = view._player_items
+    assert item.pixmap().toImage().pixelColor(19, 19).name() == "#ff0000"
+    assert not view.player_timer_active
+    view.update_map(MapPosition("Outside", 0, 2, 1, True, image_path=face))
+    assert view._player_items == [item]
+    view.update_map(MapPosition("Outside", 0, 2, 1, True, image_path=tmp_path / "missing.png"))
+    assert view._player_items != [item] and len(view._player_items) == 1  # the dot is back
+
+
+def test_a_loader_may_hand_over_the_image_itself(qtbot, tmp_path: Path) -> None:
+    data = io.BytesIO()
+    Image.new("RGB", (32, 48)).save(data, "PNG")
+    first = MapLayer("stage", "Stage", "Stage", Path("stage"), map_id=1, image_loader=lambda: data.getvalue())
+    view = QtMapView(MapDocument("Game", (first,)))
+    qtbot.addWidget(view)
+    view.update_map(MapPosition("Stage", 1, 0, 0))
+    assert view.sceneRect().height() == 48
+    with pytest.raises(ValueError, match="Stage"):
+        view.update_document(MapDocument("Game", (replace(first, image_loader=lambda: b"nothing"),)))
+
+
+def test_a_sized_marker_grows_with_the_map_but_never_gets_too_small(qtbot, tmp_path: Path) -> None:
+    layer = MapLayer("act", "Act", "Act", _large(tmp_path / "act.png"), tile_width=1, tile_height=1, map_id=1, span=400)
+    ring = MapWaypoint(100, 50, "Ring", kind="rings", image_path=_image(tmp_path / "ring.png"), image_width=32,
+                       min_width=8)
+    view = QtMapView(MapDocument("Game", (layer,), ("rings",)))
+    qtbot.addWidget(view)
+    view.resize(404, 404)
+    view.update_map(MapPosition("Act", 1, 0, 0), (MapOverlay("act", (ring,)),))
+    (item,) = view._overlay_items
+
+    def width() -> float:
+        return item.sceneBoundingRect().width() * _scale(view)
+
+    assert width() == pytest.approx(8, rel=0.1)  # 32 of 4000 pixels on 400 would be 3
+    assert item.sceneBoundingRect().center().toTuple() == pytest.approx((100, 50))
+    view.set_zoom(16)
+    assert width() == pytest.approx(32 * _scale(view), rel=0.1) and width() > 8
+
+
+def test_only_the_markers_that_change_are_made_anew(qtbot, tmp_path: Path) -> None:
+    layer = MapLayer("act", "Act", "Act", _image(tmp_path / "act.png"), map_id=1)
+    twice, once = MapWaypoint(1, 1, "Ring", kind="rings"), MapWaypoint(2, 1, "Ring", kind="rings")
+    view = QtMapView(MapDocument("Game", (layer,), ("rings",)))
+    qtbot.addWidget(view)
+    view.update_map(MapPosition("Act", 1, 0, 0), (MapOverlay("act", (twice, twice, once)),))
+    before = list(view._overlay_items)
+    assert len(before) == 3
+    view.update_map(MapPosition("Act", 1, 0, 0), (MapOverlay("act", (twice, once)),))
+    assert view._overlay_items == [before[0], before[2]] and before[1].scene() is None
+    new = MapWaypoint(3, 1, "Ring", kind="rings")
+    view.update_map(MapPosition("Act", 1, 0, 0), (MapOverlay("act", (twice, once, new)),))
+    assert view._overlay_items[:2] == [before[0], before[2]] and len(view._overlay_items) == 3
+    view.set_overlay_visible("rings", False)
+    assert view._overlay_items == []
+    view.set_overlay_visible("rings", True)
+    assert len(view._overlay_items) == 3 and all(item.isVisible() for item in view._overlay_items)
+
+
+def test_large_images_leave_the_cache_before_it_takes_too_much_memory(qtbot, tmp_path: Path) -> None:
+    cache = QtMapImageCache(maximum_entries=4, maximum_bytes=2 * 64 * 64 * 4)
+    path = _image(tmp_path / "act.png")
+    for key in "abc":
+        cache.load(MapLayer(key, key, "Act", path))
+    assert cache.keys == ("b", "c")
+    cache.load(MapLayer("large", "Large", "Act", _large(tmp_path / "large.png")))
+    assert cache.keys == ("large",)
+
+
+def test_a_large_level_shown_whole_keeps_its_thin_lines(qtbot, tmp_path: Path) -> None:
+    path = tmp_path / "lines.png"
+    picture = Image.new("RGB", (4000, 800))
+    for y in range(0, 800, 40):
+        picture.paste((255, 255, 255), (0, y + 20, 4000, y + 22))
+    picture.save(path)
+    layer = MapLayer("act", "Act", "Act", path, tile_width=1, tile_height=1, map_id=1, span=400)
+    view = QtMapView(MapDocument("Game", (layer,)))
+    qtbot.addWidget(view)
+    view.resize(404, 104)
+    view.show()
+    view.update_map(MapPosition("Act", 1, 0, 0))
+    image = view.grab().toImage()
+    lit = [image.pixelColor(200, y).red() > 12 for y in range(3, 101)]
+    # Every one of them, a fifth of a pixel thick on the screen.
+    assert sum(now and not before for before, now in zip([False, *lit], lit)) == 20

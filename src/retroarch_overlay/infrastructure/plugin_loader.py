@@ -51,10 +51,10 @@ class RepositoryAdapter:
     def snapshot(self, memory: object) -> OverlaySnapshot:
         return self._load_adapter().snapshot(memory)  # type: ignore[arg-type]
 
-    def capture(self, memory: object) -> None:
+    def capture(self, memory: object) -> bool:
+        """True if the plugin asks for a snapshot right now."""
         capture = getattr(self._load_adapter(), "capture", None)
-        if callable(capture):
-            capture(memory)
+        return callable(capture) and capture(memory) is True
 
     def activate(self, content_key: tuple[str, str, str]) -> None:
         self._pending_content_key = content_key

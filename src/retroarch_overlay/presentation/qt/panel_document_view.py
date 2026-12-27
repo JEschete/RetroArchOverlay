@@ -77,6 +77,9 @@ class ElidingPushButton(QPushButton):
         self.setToolTip(self.text() if self.displayed_text() != self.text() else "")
 
 
+LARGE_BUTTON_HEIGHT = 44
+
+
 class PanelActionWidget(QWidget):
     content_height_changed = Signal(int)
 
@@ -94,6 +97,7 @@ class PanelActionWidget(QWidget):
         )
         self.identity = identity
         self.instant = False
+        self._switch: bool | None = None
         self._on_toggle = on_toggle
         self._on_filter = on_filter
         layout = QVBoxLayout(self)
@@ -118,15 +122,23 @@ class PanelActionWidget(QWidget):
     def set_view(self, view: PanelActionView) -> None:
         self.identity = view.identity
         self.instant = bool(view.action.map_layer_key or view.action.command or view.action.document_anchor)
+        switch = self._switch = view.action.active
         with QSignalBlocker(self.toggle_button):
-            self.toggle_button.setCheckable(not self.instant)
-            self.toggle_button.setChecked(view.expanded)
+            self.toggle_button.setCheckable(not self.instant or switch is not None)
+            self.toggle_button.setChecked(view.expanded if switch is None else switch)
+        self.toggle_button.setMinimumHeight(LARGE_BUTTON_HEIGHT if view.action.large else 0)
         arrow = "▾" if view.expanded else "▸"
         self.toggle_button.setText(view.action.label if self.instant else f"{arrow} {view.action.label}")
-        self.toggle_button.setAccessibleName(
-            f"{view.action.label}; " + ("run command" if view.action.command else "open map" if view.action.map_layer_key else
-                                       "jump in guide" if view.action.document_anchor else "expanded" if view.expanded else "collapsed")
+        state = (
+            "on" if switch
+            else "off" if switch is not None
+            else "run command" if view.action.command
+            else "open map" if view.action.map_layer_key
+            else "jump in guide" if view.action.document_anchor
+            else "expanded" if view.expanded
+            else "collapsed"
         )
+        self.toggle_button.setAccessibleName(f"{view.action.label}; {state}")
         with QSignalBlocker(self.filter_edit):
             if self.filter_edit.text() != view.filter_text:
                 self.filter_edit.setText(view.filter_text)
@@ -161,6 +173,10 @@ class PanelActionWidget(QWidget):
             self.content_height_changed.emit(target)
 
     def _toggle(self) -> None:
+        if self._switch is not None:
+            # The click flipped the button by itself; it shows the real state, which the next snapshot brings.
+            with QSignalBlocker(self.toggle_button):
+                self.toggle_button.setChecked(self._switch)
         self._on_toggle(self.identity)
 
     def _filter_changed(self, text: str) -> None:
@@ -283,8 +299,8 @@ class PanelSectionWidget(QFrame):
         self.setProperty("alert", view.section.alert)
         with QSignalBlocker(self.header_button):
             self.header_button.setChecked(view.open)
-        arrow = "▾" if view.open else "▸"
-        self.header_button.setText(f"{arrow} {view.section.title}")
+        arrow = "" if not view.section.collapsible else "▾ " if view.open else "▸ "
+        self.header_button.setText(f"{arrow}{view.section.title}")
         self.header_button.setAccessibleName(
             f"{view.section.title}; {'expanded' if view.open else 'collapsed'}"
         )

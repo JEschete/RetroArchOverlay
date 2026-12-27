@@ -689,3 +689,184 @@ def test_open_atlas_survives_missing_position_and_retires_on_disconnect(
     assert window._map_window is None
     assert opened.isHidden()
     window.close()
+
+class CompanionScreenManager:
+    """Stands in for a layout manager that found a free second screen."""
+
+    def __init__(self, screen: ScreenRect) -> None:
+        from retroarch_overlay.core.layout import CompanionLayout
+
+        self.profile = LayoutProfile()
+        self.current = None
+        self.free = True
+        self._layout = CompanionLayout(
+            "companion-screen", ScreenRect(0, -864, 1536, 0),
+            ScreenRect(0, -864, 1536, 0), screen,
+        )
+
+    def apply(self, target, display, *, paused=False):
+        changed = self.current != self._layout
+        self.current = self._layout
+        if changed:
+            rect = self._layout.primary_panel
+            target.setGeometry(rect.left, rect.top, rect.width, rect.height)
+        return self._layout, changed
+
+    def companion_area(self, target, display):
+        return self._layout.primary_panel if self.free else None
+
+    def deactivate(self) -> None:
+        self.current = None
+
+    def close(self) -> None:
+        pass
+
+
+def _companion_snapshot() -> OverlaySnapshot:
+    return OverlaySnapshot(
+        "Game",
+        "Area",
+        (
+            PanelSection("Quest", (PanelRow("Timer"),), role="urgent", key="quest"),
+            PanelSection("Hunter", (PanelRow("HP"),), role="party", key="hunter"),
+            PanelSection("Notes", (PanelRow("Weak"),), role="area", key="notes"),
+            PanelSection("Goals", (PanelRow("Crowns"),), role="goals", key="goals"),
+        ),
+        display_spec=GameDisplaySpec("psp", 480, 272),
+    )
+
+
+def test_second_screen_spreads_roles_over_columns(qtbot) -> None:
+    manager = CompanionScreenManager(ScreenRect(0, 0, 1536, 816))
+    controller = StubController()
+    window = QtOverlayWindow(controller, layout_manager=manager)
+    qtbot.addWidget(window)
+    window.show()
+
+    window.render_event(_companion_snapshot())
+
+    views = [window.document_view, *window._extra_columns]
+    titles = [
+        [view.section.title for view in document.state.section_views] for document in views
+    ]
+    assert titles == [["Quest"], ["Hunter"], ["Notes"], ["Goals"]]
+    assert not any(button.isVisible() for button in window.role_buttons.values())
+
+    manager.free = False
+    window._manual_layout_override = True
+    window._refresh_layout()
+
+    assert window._extra_columns == []
+    assert [
+        view.section.title for view in window.document_view.state.section_views
+    ] == ["Quest", "Hunter", "Notes", "Goals"]
+
+
+def test_second_screen_overrides_a_hand_placed_window(qtbot) -> None:
+    manager = CompanionScreenManager(ScreenRect(0, 0, 1536, 816))
+    window = QtOverlayWindow(StubController(), layout_manager=manager)
+    qtbot.addWidget(window)
+    window._manual_layout_override = True
+    window.show()
+
+    window.render_event(_companion_snapshot())
+    window.header.drag_started.emit()
+
+    assert manager.current is not None
+    assert len(window._extra_columns) == 3
+    assert window._manual_layout_override  # the hand-placed choice is kept for one screen
+
+
+def _paged_snapshot() -> OverlaySnapshot:
+    base = _companion_snapshot()
+    pages = (
+        PanelSection("Hunter cheats", (PanelRow("Health"),), role="cheats", key="c1"),
+        PanelSection("Quest cheats", (PanelRow("Carves"),), role="cheats", key="c2"),
+    )
+    return OverlaySnapshot(base.game, base.location, base.sections + pages, display_spec=base.display_spec)
+
+
+def _titles(window) -> list[list[str]]:
+    views = [window.document_view, *window._extra_columns]
+    return [[view.section.title for view in document.state.section_views] for document in views]
+
+
+def test_a_page_takes_every_column_on_the_second_screen(qtbot) -> None:
+    manager = CompanionScreenManager(ScreenRect(0, 0, 1536, 816))
+    window = QtOverlayWindow(StubController(), layout_manager=manager)
+    qtbot.addWidget(window)
+    window.show()
+    window.render_event(_paged_snapshot())
+
+    assert list(window.page_buttons) == ["game", "cheats"]
+    assert window.page_bar.isVisible()
+    assert _titles(window) == [["Quest"], ["Hunter"], ["Notes"], ["Goals"]]
+
+    window.page_buttons["cheats"].click()
+    assert _titles(window) == [["Hunter cheats"], ["Quest cheats"]]
+
+    window.render_event(_paged_snapshot())  # stays on the page across updates
+    assert _titles(window) == [["Hunter cheats"], ["Quest cheats"]]
+
+    window.page_buttons["game"].click()
+    assert _titles(window) == [["Quest"], ["Hunter"], ["Notes"], ["Goals"]]
+
+
+def test_a_page_replaces_the_single_column_view(qtbot) -> None:
+    manager = CompanionScreenManager(ScreenRect(0, 0, 1536, 816))
+    manager.free = False
+    window = QtOverlayWindow(StubController(), layout_manager=manager)
+    qtbot.addWidget(window)
+    window._manual_layout_override = True
+    window.show()
+    window.render_event(_paged_snapshot())
+
+    assert "Hunter cheats" not in _titles(window)[0]
+    window.page_buttons["cheats"].click()
+    assert _titles(window) == [["Hunter cheats", "Quest cheats"]]
+    assert not any(button.isVisible() for button in window.role_buttons.values())
+
+    window.page_buttons["game"].click()
+    assert "Hunter cheats" not in _titles(window)[0]
+
+
+def test_no_page_bar_without_pages(qtbot) -> None:
+    window = QtOverlayWindow(StubController())
+    qtbot.addWidget(window)
+    window.show()
+    window.render_event(_companion_snapshot())
+    assert not window.page_bar.isVisible()
+
+
+def test_header_is_one_line_only_on_the_second_screen(qtbot) -> None:
+    manager = CompanionScreenManager(ScreenRect(0, 0, 1536, 816))
+    window = QtOverlayWindow(StubController(), layout_manager=manager)
+    qtbot.addWidget(window)
+    window.show()
+    window.render_event(_paged_snapshot())
+    qtbot.waitUntil(window.page_bar.isVisible)
+
+    assert window.page_bar.parentWidget() is window.header
+    assert window.location_label.isVisible() and not window.status_label.isVisible()
+    folded = window.header.sizeHint().height()
+
+    manager.free = False
+    window._manual_layout_override = True
+    window._refresh_layout()
+    qtbot.waitUntil(window.page_bar.isVisible)
+
+    assert window.page_bar.parentWidget() is not window.header
+    assert window.location_label.isVisible() and window.status_label.isVisible()
+    assert window.header.sizeHint().height() > folded
+
+
+def test_a_problem_message_is_shown_on_the_second_screen_too(qtbot) -> None:
+    manager = CompanionScreenManager(ScreenRect(0, 0, 1536, 816))
+    window = QtOverlayWindow(StubController(), layout_manager=manager)
+    qtbot.addWidget(window)
+    window.show()
+    window.render_event(_paged_snapshot())
+    window.render_event(OverlayDiagnostic(DiagnosticCode.NO_ADAPTER, "No game", "Start one"))
+
+    assert window.status_label.isVisible() and window.status_label.text() == "Start one"
+    assert not window.page_bar.isVisible()

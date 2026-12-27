@@ -42,6 +42,7 @@ class PanelRow:
     chips: tuple[PanelChip, ...] = ()
     meters: tuple[PanelMeter, ...] = ()
     detail: str = ""  # secondary lines rendered muted under the text
+    icon_size: int = 0  # the icon's height and width; 0 is the usual small size
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +63,10 @@ class PanelAction:
     command: Callable[[], None] | None = None
     # Scrolls the section's markdown document to this heading anchor.
     document_anchor: str = ""
+    # A switch's state: True lights the button up, False leaves it plain, None is not a switch.
+    active: bool | None = None
+    # A taller button, for a page meant to be tapped on a small touch screen.
+    large: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +96,8 @@ class PanelSection:
     markdown: str = ""
     collapsible: bool = True
     inputs: tuple[PanelNumberInput, ...] = ()
+    # Starts unfolded; the player can still fold it.
+    opened: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,6 +133,9 @@ class LayoutProfile:
     density: str = "compact"
     game_scaling: str = "auto"
     manage_retroarch_window: bool = True
+    # "auto" moves the panel onto a free second monitor (except for DS games,
+    # whose touch screen already plays the companion role); "off" never does.
+    companion_screen: str = "auto"
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,6 +155,11 @@ class MapPosition:
     x: int
     y: int
     is_world: bool = False
+    # Where the player looks, in degrees clockwise from the top of the map: an
+    # arrow takes the place of the dot.
+    heading: float | None = None
+    # A small picture of the player to show in place of the dot.
+    image_path: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,6 +176,11 @@ class MapWaypoint:
     # A sprite to draw in place of the marker glyph, for plugins that can decode
     # the real actor graphics out of the cartridge.
     image_path: Path | None = None
+    # Map pixels that image is wide. It is then centred on the point, grows and
+    # shrinks with the map, and stays at least min_width screen pixels wide. At 0
+    # it is drawn as it is, standing on the point.
+    image_width: float = 0
+    min_width: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -194,7 +214,7 @@ class MapLayer:
     wrap_width: int = 256
     wrap_height: int = 256
     map_id: int | None = None
-    image_loader: Callable[[], Path] | None = None
+    image_loader: Callable[[], Path | bytes] | None = None  # a file, or the contents of one
     waypoints: tuple[MapWaypoint, ...] = ()
     regions: tuple[MapRegion, ...] = ()
     # True only for genuinely toroidal maps, where walking off one edge brings
@@ -207,6 +227,11 @@ class MapLayer:
     # whenever image_path changes and is never saved between sessions.
     procedural: bool = False
     background_image: bool = False
+    # Image pixels across a minimap at its usual zoom, for a map too large to
+    # start from the whole of it. 0 zooms from the whole map.
+    span: int = 0
+    # The map turns so that the player always looks up, and shows span at any zoom.
+    turns: bool = False
 
 
 @dataclass(frozen=True, slots=True)

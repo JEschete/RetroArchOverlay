@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from concurrent.futures import Future, ThreadPoolExecutor
+from math import hypot
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, QTimer, Qt
@@ -24,11 +25,13 @@ from PySide6.QtWidgets import (
     QGraphicsItem,
     QGraphicsPathItem,
     QGraphicsPixmapItem,
+    QGraphicsPolygonItem,
     QGraphicsRectItem,
     QGraphicsScene,
     QGraphicsSimpleTextItem,
     QGraphicsView,
     QStyle,
+    QStyleOptionGraphicsItem,
     QWidget,
 )
 
@@ -49,13 +52,14 @@ from ...core.models import (
 )
 
 _IMAGE_WORKERS = ThreadPoolExecutor(max_workers=2, thread_name_prefix="atlas-image")
+MINIMAP_ZOOM = 4
 
 
 def _read_map_image(layer: MapLayer) -> QImage:
-    path = layer.image_loader() if layer.image_loader is not None else layer.image_path
-    image = QImage(str(path))
+    source = layer.image_loader() if layer.image_loader is not None else layer.image_path
+    image = QImage.fromData(source) if isinstance(source, bytes) else QImage(str(source))
     if image.isNull():
-        raise ValueError(f"Map image could not be loaded: {path}")
+        raise ValueError(f"Map image could not be loaded: {layer.title if isinstance(source, bytes) else source}")
     return image
 
 
@@ -97,6 +101,9 @@ MARKER_STYLES = {
     "location": ("#286f6c", "@", "diamond"),
     "map-entity": ("#6b7280", "P", "circle"),
     "town": ("#16817a", "Y", "diamond"),
+    "gather": ("#2f855a", "G", "circle"),
+    "mine": ("#d38a17", "M", "diamond"),
+    "bug": ("#c9a227", "B", "triangle"),
     "castle": ("#7c5cbf", "K", "square"),
     "cave": ("#4b5563", "V", "triangle-down"),
     "tower": ("#3d6da8", "W", "triangle"),
@@ -116,6 +123,8 @@ ENTITY_MARKER_COLORS = (
     "#b83232",
 )
 ENTITY_MARKER_SHAPES = ("circle", "diamond", "square", "triangle")
+PORTRAIT_SIZE = 38
+PLAYER_ARROW = QPolygonF((QPointF(0, -12), QPointF(9, 9), QPointF(0, 4), QPointF(-9, 9)))
 
 
 def _marker_style(marker: str) -> tuple[str, str, str]:
@@ -133,10 +142,11 @@ def _marker_style(marker: str) -> tuple[str, str, str]:
 
 
 class QtMapImageCache:
-    def __init__(self, maximum_entries: int = 4) -> None:
+    def __init__(self, maximum_entries: int = 4, maximum_bytes: int = 160 << 20) -> None:
         if maximum_entries <= 0:
             raise ValueError("Qt map image cache size must be positive")
         self.maximum_entries = maximum_entries
+        self.maximum_bytes = maximum_bytes  # the newest image stays, however large it is
         self._entries: OrderedDict[str, QPixmap] = OrderedDict()
 
     @property
@@ -162,15 +172,55 @@ class QtMapImageCache:
     def store(self, key: str, pixmap: QPixmap) -> QPixmap:
         self._entries[key] = pixmap
         self._entries.move_to_end(key)
-        while len(self._entries) > self.maximum_entries:
+        while len(self._entries) > self.maximum_entries or len(self._entries) > 1 and self._bytes() > self.maximum_bytes:
             self._entries.popitem(last=False)
         return pixmap
+
+    def _bytes(self) -> int:
+        return sum(pixmap.width() * pixmap.height() * 4 for pixmap in self._entries.values())
 
     def clear(self) -> None:
         self._entries.clear()
 
     def invalidate(self, key: str) -> None:
         self._entries.pop(key, None)
+
+
+class _LargeImageItem(QGraphicsPixmapItem):
+    """A picture much larger than the window. Shrunk, it is drawn from a smaller copy, so that no line of it is lost."""
+
+    def __init__(self, pixmap: QPixmap) -> None:
+        super().__init__(pixmap)
+        self._copies = [pixmap]  # each half as wide as the one before
+
+    def paint(self, painter: QPainter, option: QStyleOptionGraphicsItem, widget: QWidget | None = None) -> None:
+        transform = painter.worldTransform()
+        scale = hypot(transform.m11(), transform.m12())
+        index = 0
+        while scale <= 0.5 and self._copies[index].height() > 1:
+            scale *= 2
+            index += 1
+            if index == len(self._copies):
+                last = self._copies[-1]
+                self._copies.append(last.scaled(
+                    max(1, last.width() // 2), max(1, last.height() // 2), Qt.AspectRatioMode.IgnoreAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation))
+        copy = self._copies[index]
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, scale < 1 or bool(transform.m12()))
+        painter.drawPixmap(QRectF(self.pixmap().rect()), copy, QRectF(copy.rect()))
+
+
+class _SizedMarkerItem(QGraphicsPixmapItem):
+    """A picture with a width on the map, and a least one on the screen."""
+
+    def __init__(self, pixmap: QPixmap, width: float, least: int) -> None:
+        super().__init__(pixmap)
+        self._width, self._least = width, least
+        self.setOffset(-pixmap.width() / 2, -pixmap.height() / 2)
+        self.setTransformationMode(Qt.TransformationMode.SmoothTransformation)
+
+    def fit(self, scale: float) -> None:
+        self.setScale(max(self._width, self._least / scale) / self.pixmap().width())
 
 
 class QtMapView(QGraphicsView):
@@ -191,6 +241,7 @@ class QtMapView(QGraphicsView):
         animate_objectives: bool = True,
         blink_player: bool = True,
         follow_zoomed: bool = False,
+        nearby: bool = False,
         parent: QWidget | None = None,
     ) -> None:
         if not document.layers:
@@ -227,10 +278,13 @@ class QtMapView(QGraphicsView):
         self._image_items: list[QGraphicsPixmapItem] = []
         self._static_items: list[QGraphicsItem] = []
         self._overlay_items: list[QGraphicsItem] = []
+        self._overlay_groups: dict[tuple[MapWaypoint, int], list[QGraphicsItem]] = {}
+        self._overlay_layer: MapLayer | None = None
         self._static_classified_items: list[tuple[QGraphicsItem, str, bool]] = []
         self._overlay_classified_items: list[tuple[QGraphicsItem, str, bool]] = []
         self._materialized_static_kinds: set[str] = set()
-        self._player_items: list[QGraphicsEllipseItem] = []
+        self._player_items: list[QGraphicsEllipseItem | QGraphicsPolygonItem | QGraphicsPixmapItem] = []
+        self._player_look: tuple[bool, Path | None] = False, None
         self._path_items: list[QGraphicsPathItem] = []
         self._path_increment_items: list[QGraphicsItem] = []
         self._path_snapshot: tuple[tuple[int, int], ...] = ()
@@ -256,7 +310,9 @@ class QtMapView(QGraphicsView):
         self._player_timer.setInterval(self.PLAYER_BLINK_INTERVAL_MS)
         self._player_timer.timeout.connect(self._toggle_player_blink)
         self._zoom = 1
+        self._scale = 1.0  # screen pixels to a pixel of the map
         self._follow_zoomed = bool(follow_zoomed)
+        self._nearby = bool(nearby)  # a minimap: zoom means how much of the player's surroundings
         self._panning = False
         self._static_build_count = 0
         self._dynamic_update_count = 0
@@ -438,6 +494,7 @@ class QtMapView(QGraphicsView):
             self._image_items = []
             self._static_items = []
             self._overlay_items = []
+            self._overlay_groups = {}
             self._static_classified_items = []
             self._overlay_classified_items = []
             self._player_items = []
@@ -520,7 +577,10 @@ class QtMapView(QGraphicsView):
         if overlay_changed:
             self._rebuild_overlay_items()
         self._update_player_items()
-        if (
+        if self.current_layer.turns:
+            if self._position != previous:
+                self._apply_transform(recenter=True)
+        elif (
             self._follow_zoomed
             and self._zoom > 1
             and not self._panning
@@ -652,6 +712,7 @@ class QtMapView(QGraphicsView):
         self._image_items = []
         self._static_items = []
         self._overlay_items = []
+        self._overlay_groups = {}
         self._static_classified_items = []
         self._overlay_classified_items = []
         self._materialized_static_kinds = set()
@@ -669,8 +730,12 @@ class QtMapView(QGraphicsView):
         width = self._pixmap.width()
         height = self._pixmap.height()
         for offset_x, offset_y in _tile_offsets(layer, width, height):
-            item = self._map_scene.addPixmap(self._pixmap)
-            item.setTransformationMode(Qt.TransformationMode.FastTransformation)
+            if layer.span:
+                item = _LargeImageItem(self._pixmap)
+                self._map_scene.addItem(item)
+            else:
+                item = self._map_scene.addPixmap(self._pixmap)
+                item.setTransformationMode(Qt.TransformationMode.FastTransformation)
             item.setPos(offset_x, offset_y)
             item.setZValue(0)
             self._image_items.append(item)
@@ -743,19 +808,33 @@ class QtMapView(QGraphicsView):
         self._materialized_static_kinds.update(requested)
 
     def _rebuild_overlay_items(self) -> None:
-        for item in self._overlay_items:
-            self._map_scene.removeItem(item)
+        """Only what is new or gone: a level can hold hundreds of rings, and each one taken changes the overlay."""
+        layer = self.layers[self._layer_key]
+        previous = self._overlay_groups if self._overlay_layer == layer else {}
+        if not previous:
+            for item in self._overlay_items:
+                self._map_scene.removeItem(item)
+        self._overlay_layer = layer
+        self._overlay_groups = {}
         self._overlay_items = []
         self._overlay_classified_items = []
-        layer = self.layers[self._layer_key]
+        counts: Counter[MapWaypoint] = Counter()
         for waypoint in self._overlays.get(layer.key, ()):
             if not self._overlay_visibility.get(waypoint.kind, True):
                 continue
-            items = self._create_waypoint_items(layer, waypoint)
+            key = waypoint, counts[waypoint]
+            counts[waypoint] += 1
+            items = previous.pop(key, None)
+            if items is None:
+                items = self._create_waypoint_items(layer, waypoint)
+            self._overlay_groups[key] = items
             self._overlay_items.extend(items)
             self._overlay_classified_items.extend(
                 (item, waypoint.kind, waypoint.completed) for item in items
             )
+        for items in previous.values():
+            for item in items:
+                self._map_scene.removeItem(item)
         self._sync_objective_timer()
         self._apply_item_visibility()
 
@@ -794,9 +873,14 @@ class QtMapView(QGraphicsView):
             self._pixmap.height(),
         ):
             if marker_image is not None:
-                item = self._map_scene.addPixmap(marker_image)
-                item.setOffset(-marker_image.width() / 2, -marker_image.height() + layer.tile_height / 2)
-                item.setTransformationMode(Qt.TransformationMode.FastTransformation)
+                if waypoint.image_width:
+                    item = _SizedMarkerItem(marker_image, waypoint.image_width, waypoint.min_width)
+                    item.fit(self._scale)
+                    self._map_scene.addItem(item)
+                else:
+                    item = self._map_scene.addPixmap(marker_image)
+                    item.setOffset(-marker_image.width() / 2, -marker_image.height() + layer.tile_height / 2)
+                    item.setTransformationMode(Qt.TransformationMode.FastTransformation)
                 item.setData(1, "bitmap")
             elif waypoint.kind == "objective":
                 ring = self._map_scene.addEllipse(
@@ -957,17 +1041,21 @@ class QtMapView(QGraphicsView):
             self._pixmap.width(),
             self._pixmap.height(),
         )
-        if len(self._player_items) != len(offsets):
+        heading, picture = self._position.heading, self._position.image_path
+        look = heading is not None, picture
+        if len(self._player_items) != len(offsets) or look != self._player_look:
             self._remove_player_items()
+            self._player_look = look
+            pen, brush = QPen(QColor("#20251f"), 2), QColor("#f8c24e")
+            portrait = self._waypoint_sprite(picture) if heading is None and picture is not None else None
             for _ in offsets:
-                item = self._map_scene.addEllipse(
-                    -7,
-                    -7,
-                    14,
-                    14,
-                    QPen(QColor("#20251f"), 2),
-                    QColor("#f8c24e"),
-                )
+                if heading is not None:
+                    item = self._map_scene.addPolygon(PLAYER_ARROW, pen, brush)
+                elif portrait is not None:
+                    item = self._map_scene.addPixmap(_player_portrait(portrait))
+                    item.setOffset(-PORTRAIT_SIZE / 2, -PORTRAIT_SIZE / 2)
+                else:
+                    item = self._map_scene.addEllipse(-7, -7, 14, 14, pen, brush)
                 item.setFlag(
                     QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations
                 )
@@ -976,6 +1064,7 @@ class QtMapView(QGraphicsView):
         tooltip = f"Player · {self._position.x},{self._position.y}"
         for item, (offset_x, offset_y) in zip(self._player_items, offsets):
             item.setPos(source_x + offset_x, source_y + offset_y)
+            item.setRotation(0 if heading is None or layer.turns else heading)
             item.setToolTip(tooltip)
         self._apply_item_visibility()
         self._sync_player_timer()
@@ -1034,6 +1123,7 @@ class QtMapView(QGraphicsView):
     def _sync_player_timer(self) -> None:
         should_blink = (
             self._blink_player
+            and self._player_look == (False, None)  # a dot is easily missed; a picture or an arrow is not
             and bool(self._player_items)
             and self._overlay_visibility.get("player", True)
             and self.isVisible()
@@ -1150,14 +1240,33 @@ class QtMapView(QGraphicsView):
             return
         layer = self.layers[self._layer_key]
         base_rect = _base_image_rect(layer, self._pixmap.width(), self._pixmap.height())
-        scale = self._fit_scale(base_rect) * self._zoom
+        around = layer.turns or bool(layer.span) and self._nearby and self._zoom > 1
+        bars = Qt.ScrollBarPolicy.ScrollBarAlwaysOff if around else Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        if self.horizontalScrollBarPolicy() != bars:  # setting the same one lays the view out again as well
+            self.setHorizontalScrollBarPolicy(bars)
+            self.setVerticalScrollBarPolicy(bars)
+        scale = self._around_scale(layer, base_rect) if around else self._fit_scale(base_rect) * self._zoom
         self.resetTransform()
         self.centerOn(base_rect.center())
         self.scale(scale, scale)
-        if recenter and self._center_on_player():
+        if layer.turns and self._position is not None and self._position.heading is not None:
+            self.rotate(-self._position.heading)
+        if scale != self._scale:
+            self._scale = scale
+            for item in (*self._static_items, *self._overlay_items):
+                if isinstance(item, _SizedMarkerItem):
+                    item.fit(scale)
+        if (recenter or layer.turns) and self._center_on_player():
             return
         if center is not None:
             self.centerOn(center)
+
+    def _around_scale(self, layer: MapLayer, base_rect: QRectF) -> float:
+        size = self.maximumViewportSize()
+        scale = max(1, min(size.width(), size.height())) / max(1, layer.span)
+        if layer.turns:
+            return scale
+        return max(scale * self._zoom / MINIMAP_ZOOM, _fit_ratio(base_rect, size.width(), size.height()))
 
     def _fit_scale(self, base_rect: QRectF) -> float:
         # fitInView measures the current viewport, which shrinks and grows as
@@ -1204,6 +1313,19 @@ class QtMapView(QGraphicsView):
             source_x += self._pixmap.width()
             source_y += self._pixmap.height()
         return source_x, source_y
+
+
+def _player_portrait(picture: QPixmap) -> QPixmap:
+    """The picture in a frame that stands out from any map."""
+    framed = QPixmap(PORTRAIT_SIZE, PORTRAIT_SIZE)
+    framed.fill(QColor("#20251f"))
+    painter = QPainter(framed)
+    painter.fillRect(1, 1, PORTRAIT_SIZE - 2, PORTRAIT_SIZE - 2, QColor("#ffffff"))
+    inside = PORTRAIT_SIZE - 6
+    painter.drawPixmap(3, 3, picture.scaled(inside, inside, Qt.AspectRatioMode.KeepAspectRatio,
+                                            Qt.TransformationMode.FastTransformation))
+    painter.end()
+    return framed
 
 
 def _tile_offsets(
