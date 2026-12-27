@@ -80,7 +80,8 @@ Qt is the required and sole UI for the overlay, manager, `launch_gui.cmd`, manag
 - The fit scale is sized from the scrollbar-free viewport plus the bars that zoom will need, never the live viewport, so toggling scrollbars cannot feed a resize loop.
 - Zoomed minimaps follow the player as they move, pausing while the map is being dragged.
 - A rendered-pixel test proves the offscreen scene contains both source-image pixels and the dynamic player marker.
-- `QtMapWindow` provides generic layer, overlay, hide-completed, opacity, zoom, recenter, source-credit, and accessible marker-list controls.
+- `QtMapWindow` provides generic layer, overlay, hide-completed, opacity, icon-size, zoom, recenter, source-credit, and accessible marker-list controls.
+- The icon-size slider scales player, objective, and waypoint markers through `QtMapView.set_icon_scale`; the value is clamped to 0.5–3.0, saved globally as `map_icon_scale`, and shared with the minimap. The dashboard map keeps its own per-workspace value.
 - Map and minimap windows read the existing view-state schema and write separate `map-qt`/`minimap-qt` geometry keys with legacy geometry fallback.
 - Map controls persist immediately, close hides for fast reopening, shutdown cancels timers and destroys owned windows, and hidden windows retain pending state without loading images.
 - The Qt shell exposes map and minimap buttons plus Alt+M/Alt+N shortcuts only when a snapshot supplies a map document and position.

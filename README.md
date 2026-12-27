@@ -30,6 +30,12 @@ The player indicator blinks on every map surface: full maps, minimaps, embedded
 companion maps, and map popouts. The shared timer pauses while a map or player
 layer is hidden and restores the marker before the map is shown again.
 
+Map markers can be enlarged or shrunk for every game. The full map's "Icon size"
+slider (50–300%, default 100%) resizes the player, objective and waypoint icons
+on both the map and the minimap, and the choice is saved as `map_icon_scale` in
+`local_settings.json`. The companion map has its own "Icons" box, kept per
+workspace, and its popout uses the same size.
+
 The rail tabs are All, Area, Party, and Goals. All is the default and shows every section in one scroll; the others narrow it to that role, with urgent sections always kept visible.
 
 Panel rows carry optional structure that plugins may supply: a progress bar, coloured chips, a small icon, and an emphasis colour. Section detail views expand inline within the rail, and lists longer than a dozen rows gain a type-to-filter box.

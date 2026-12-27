@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
 )
 
 from ...core.map import (
+    clamp_icon_scale,
     map_layer_for_position,
     map_source_point,
     tracked_map_position,
@@ -53,6 +54,8 @@ from ...core.models import (
 
 _IMAGE_WORKERS = ThreadPoolExecutor(max_workers=2, thread_name_prefix="atlas-image")
 MINIMAP_ZOOM = 4
+# Item data slot that marks a scene item as a marker whose size follows the icon scale.
+_ICON_ROLE = 3
 
 
 def _read_map_image(layer: MapLayer) -> QImage:
@@ -219,8 +222,8 @@ class _SizedMarkerItem(QGraphicsPixmapItem):
         self.setOffset(-pixmap.width() / 2, -pixmap.height() / 2)
         self.setTransformationMode(Qt.TransformationMode.SmoothTransformation)
 
-    def fit(self, scale: float) -> None:
-        self.setScale(max(self._width, self._least / scale) / self.pixmap().width())
+    def fit(self, scale: float, icon_scale: float) -> None:
+        self.setScale(max(self._width, self._least / scale) / self.pixmap().width() * icon_scale)
 
 
 class QtMapView(QGraphicsView):
@@ -242,6 +245,7 @@ class QtMapView(QGraphicsView):
         blink_player: bool = True,
         follow_zoomed: bool = False,
         nearby: bool = False,
+        icon_scale: float = 1.0,
         parent: QWidget | None = None,
     ) -> None:
         if not document.layers:
@@ -311,6 +315,7 @@ class QtMapView(QGraphicsView):
         self._player_timer.timeout.connect(self._toggle_player_blink)
         self._zoom = 1
         self._scale = 1.0  # screen pixels to a pixel of the map
+        self._icon_scale = clamp_icon_scale(icon_scale)
         self._follow_zoomed = bool(follow_zoomed)
         self._nearby = bool(nearby)  # a minimap: zoom means how much of the player's surroundings
         self._panning = False
@@ -354,6 +359,21 @@ class QtMapView(QGraphicsView):
     @property
     def follows_player(self) -> bool:
         return self._follow_zoomed
+
+    @property
+    def icon_scale(self) -> float:
+        return self._icon_scale
+
+    def set_icon_scale(self, scale: float) -> bool:
+        """Resize every marker, the objective ring and the player marker; 1.0 is the original size."""
+        scale = clamp_icon_scale(scale)
+        if scale == self._icon_scale:
+            return False
+        self._icon_scale = scale
+        for item in (*self._static_items, *self._overlay_items, *self._player_items):
+            if item.data(_ICON_ROLE):
+                self._size_icon(item)
+        return True
 
     def set_follow_player(self, enabled: bool) -> None:
         """Keep the player centred while zoomed in; re-centres at once when turned on."""
@@ -767,7 +787,8 @@ class QtMapView(QGraphicsView):
             region_width = region.width * layer.tile_width
             region_height = region.height * layer.tile_height
             region_fill = QColor(region.color)
-            region_fill.setAlpha(64)
+            if len(region.color) != 9:  # "#AARRGGBB" keeps its own opacity
+                region_fill.setAlpha(64)
             for offset_x, offset_y in _tile_offsets(layer, width, height):
                 item = self._map_scene.addRect(
                     source_x + offset_x,
@@ -855,6 +876,13 @@ class QtMapView(QGraphicsView):
             self._waypoint_sprites.popitem(last=False)
         return pixmap
 
+    def _size_icon(self, item: QGraphicsItem) -> None:
+        item.setData(_ICON_ROLE, True)
+        if isinstance(item, _SizedMarkerItem):
+            item.fit(self._scale, self._icon_scale)
+        else:
+            item.setScale(self._icon_scale)
+
     def _create_waypoint_items(
         self,
         layer: MapLayer,
@@ -875,7 +903,6 @@ class QtMapView(QGraphicsView):
             if marker_image is not None:
                 if waypoint.image_width:
                     item = _SizedMarkerItem(marker_image, waypoint.image_width, waypoint.min_width)
-                    item.fit(self._scale)
                     self._map_scene.addItem(item)
                 else:
                     item = self._map_scene.addPixmap(marker_image)
@@ -895,6 +922,7 @@ class QtMapView(QGraphicsView):
                     QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations
                 )
                 ring.setPos(source_x + offset_x, source_y + offset_y)
+                self._size_icon(ring)
                 ring.setToolTip(_tooltip(waypoint.title, waypoint.detail))
                 ring.setZValue(11)
                 items.append(ring)
@@ -1005,6 +1033,7 @@ class QtMapView(QGraphicsView):
                 item.setData(2, symbol)
             item.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations, marker_image is None)
             item.setPos(source_x + offset_x, source_y + offset_y)
+            self._size_icon(item)
             item.setToolTip(_tooltip(waypoint.title, waypoint.detail))
             item.setZValue(10)
             items.append(item)
@@ -1060,6 +1089,7 @@ class QtMapView(QGraphicsView):
                     QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations
                 )
                 item.setZValue(20)
+                self._size_icon(item)
                 self._player_items.append(item)
         tooltip = f"Player · {self._position.x},{self._position.y}"
         for item, (offset_x, offset_y) in zip(self._player_items, offsets):
@@ -1255,7 +1285,7 @@ class QtMapView(QGraphicsView):
             self._scale = scale
             for item in (*self._static_items, *self._overlay_items):
                 if isinstance(item, _SizedMarkerItem):
-                    item.fit(scale)
+                    self._size_icon(item)
         if (recenter or layer.turns) and self._center_on_player():
             return
         if center is not None:

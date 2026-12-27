@@ -296,6 +296,32 @@ def test_map_view_renders_features_and_persists_manual_completion(
     assert map_workspace._popout.view.player_blink_enabled
 
 
+def test_map_icon_size_is_per_workspace_and_restored(qtbot, tmp_path: Path) -> None:
+    store, _, _ = _documents(tmp_path)
+    window = QtDashboardWindow(store, poll_interval_ms=10_000)
+    qtbot.addWidget(window)
+    map_workspace = window.workspace_widget("map")
+    assert isinstance(map_workspace, QtDashboardMapView)
+    assert map_workspace.map_view is not None
+    assert map_workspace.icon_scale == 1.0
+
+    map_workspace.icon_size.setValue(200)
+    map_workspace.open_popout()
+
+    assert map_workspace.map_view.icon_scale == 2.0
+    assert map_workspace._popout is not None
+    assert map_workspace._popout.view.icon_scale == 2.0
+    window.close()
+
+    restored = QtDashboardWindow(DashboardStore(tmp_path), poll_interval_ms=10_000)
+    qtbot.addWidget(restored)
+    restored_map = restored.workspace_widget("map")
+    assert isinstance(restored_map, QtDashboardMapView)
+    assert restored_map.map_view is not None
+    assert restored_map.icon_size.value() == 200
+    assert restored_map.map_view.icon_scale == 2.0
+
+
 def test_records_filter_and_load_declared_detail_file(qtbot, tmp_path: Path) -> None:
     store, _, _ = _documents(tmp_path)
     window = QtDashboardWindow(store, poll_interval_ms=10_000)

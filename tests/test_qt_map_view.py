@@ -10,7 +10,7 @@ from dataclasses import replace
 from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import QStyle, QWidget
 
-from retroarch_overlay.core.map import map_source_point, waypoint_source_point
+from retroarch_overlay.core.map import MAX_ICON_SCALE, map_source_point, waypoint_source_point
 
 from retroarch_overlay.core.models import (
     MapDocument,
@@ -863,3 +863,69 @@ def test_a_large_level_shown_whole_keeps_its_thin_lines(qtbot, tmp_path: Path) -
     lit = [image.pixelColor(200, y).red() > 12 for y in range(3, 101)]
     # Every one of them, a fifth of a pixel thick on the screen.
     assert sum(now and not before for before, now in zip([False, *lit], lit)) == 20
+
+
+def test_icon_scale_resizes_markers_objective_and_player_but_not_regions(
+    qtbot,
+    tmp_path: Path,
+) -> None:
+    layer = MapLayer(
+        "world",
+        "World",
+        "Outside",
+        _image(tmp_path / "world.png"),
+        waypoints=(MapWaypoint(1, 1, "Shop", marker="shop"),),
+        regions=(MapRegion(0, 0, 2, 2, "Enemies", kind="encounters"),),
+    )
+    view = QtMapView(MapDocument("Map", (layer,)), icon_scale=2.0)
+    qtbot.addWidget(view)
+    view.set_overlay_visible("encounters", True)
+    view.update_map(
+        MapPosition("Outside", 0, 1, 1, True),
+        (MapOverlay("world", (MapWaypoint(2, 2, "Goal", kind="objective"),)),),
+    )
+
+    def scales(title: str) -> set[float]:
+        return {
+            item.scale()
+            for item in view.scene().items()
+            if item.toolTip() == title and item.parentItem() is None
+        }
+
+    assert (scales("Shop"), scales("Goal"), scales("Enemies")) == ({2.0}, {2.0}, {1.0})
+    assert {item.scale() for item in view._player_items} == {2.0}
+
+    assert view.set_icon_scale(0.5)
+    assert not view.set_icon_scale(0.5)
+    assert (scales("Shop"), scales("Goal"), scales("Enemies")) == ({0.5}, {0.5}, {1.0})
+    assert {item.scale() for item in view._player_items} == {0.5}
+
+    view.set_icon_scale(99)
+    assert view.icon_scale == MAX_ICON_SCALE
+    view.update_map(
+        MapPosition("Outside", 0, 1, 1, True),
+        (MapOverlay("world", (MapWaypoint(3, 3, "Later", kind="objective"),)),),
+    )
+    assert scales("Later") == {MAX_ICON_SCALE}
+
+
+def test_icon_scale_and_zoom_both_size_a_marker_that_has_a_width_on_the_map(qtbot, tmp_path: Path) -> None:
+    layer = MapLayer("act", "Act", "Act", _large(tmp_path / "act.png"), tile_width=1, tile_height=1, map_id=1, span=400)
+    ring = MapWaypoint(100, 50, "Ring", kind="rings", image_path=_image(tmp_path / "ring.png"), image_width=32,
+                       min_width=8)
+    view = QtMapView(MapDocument("Game", (layer,), ("rings",)), icon_scale=2.0)
+    qtbot.addWidget(view)
+    view.resize(404, 404)
+    view.update_map(MapPosition("Act", 1, 0, 0), (MapOverlay("act", (ring,)),))
+    (item,) = view._overlay_items
+
+    def width() -> float:
+        return item.sceneBoundingRect().width() * _scale(view)
+
+    assert width() == pytest.approx(2 * 8, rel=0.1)
+    view.set_zoom(16)
+    assert width() == pytest.approx(2 * 32 * _scale(view), rel=0.1)
+    view.set_icon_scale(0.5)
+    assert width() == pytest.approx(0.5 * 32 * _scale(view), rel=0.1)
+    view.set_zoom(1)
+    assert width() == pytest.approx(0.5 * 8, rel=0.1)
